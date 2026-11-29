@@ -11,6 +11,12 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="HireLab">
 <link rel="apple-touch-icon" href="/icon-192.png">
+<script>
+/* Separate pages (Team Chat, Scheduler, Talent Pool …) open INSIDE the app in a frame
+   (Nov 2026). If one of them sends its frame to the app itself (a "/?cand=…" link, a
+   sign-in redirect), take the whole window there instead of drawing a second app. */
+(function(){ try { if (window.self !== window.top && window.top.__hlShell) window.top.location.replace(location.href); } catch(e){} })();
+</script>
 <script src="/insight-capture.js"></script>
 <script src="/skill-engine.js"></script>
 <script src="/memory-ui.js"></script>
@@ -1266,6 +1272,8 @@ body{font-size:14px !important; line-height:1.5}
   <!-- ═══ Jobs view (all mandates) ═══ -->
   <!-- Memory (Wave 3): drawn by /memory-ui.js -->
   <div id="memory-view" style="display:none;flex:1;flex-direction:column;overflow:hidden"></div>
+  <!-- Separate pages shown inside the app (Team Chat, Scheduler, Talent Pool …): one frame per page -->
+  <div id="page-view" style="display:none;flex:1;flex-direction:column;overflow:hidden;background:#fff"></div>
   <div id="jobs-view" style="display:none;flex:1;flex-direction:column;overflow:hidden">
     <div style="padding:9px 16px;border-bottom:0.5px solid #e8e8e8;display:flex;align-items:center;gap:10px;background:#fff;flex-shrink:0">
       <div style="display:flex;align-items:center;gap:10px">
@@ -2237,6 +2245,8 @@ function _setHash(h) {
 function writeHash() {
   if (__restoringHash) return;  // don't rewrite while restoring
   var h = '';
+  var _pv = document.getElementById('page-view');
+  if (_pv && _pv.style.display !== 'none' && window._HLP && _HLP.cur) { _setHash('page' + _HLP.cur); return; }
   var cur = (location.hash || '').replace(/^#/, '');
   var onOverlay = null;
   _VIEW_HASH.forEach(function(o){
@@ -2276,6 +2286,9 @@ async function readHash() {
   try {
     var parts = raw.split('/');
     var head = parts[0];
+
+    // A separate page shown inside the app: #page/team-chat
+    if (head === 'page' && parts[1]) { hlOpenPage('/' + parts.slice(1).join('/')); return; }
 
     // Share to HireLab: a call recording shared from the phone
     if (head === 'share-call') { openShareCall(parts[1] || ''); return; }
@@ -2390,6 +2403,7 @@ async function restoreFromHash() {
     if (head === 'admin') { if (S.currentUser && S.currentUser.role==='admin') openAdmin(); return true; }
     if (head === 'tasks') { openTasks(); return true; }
     if (head === 'memory') { if (window.MemUI) MemUI.open(); return true; }
+    if (head === 'page' && parts[1]) { hlOpenPage('/' + parts.slice(1).join('/')); return true; }
     if (head === 'responses') { openResponses(); return true; }
     if (head === 'settings') { openSettings(); return true; }
     if (head === 'mandate' && parts[1]) {
@@ -3135,7 +3149,7 @@ async function ntfOpen(id){
   ntfAck([id]);
   ntfTogglePanel(false);
   if (n && n.kind === 'bd_reply') { if (typeof openBd === 'function') openBd('calling'); return; }
-  if (n && String(n.kind||'').indexOf('chat_') === 0) { location.href = n.kind === 'chat_mention' ? '/team-chat?mentions=1' : n.kind === 'chat_thread' ? '/team-chat?threads=1' : '/team-chat'; return; }
+  if (n && String(n.kind||'').indexOf('chat_') === 0) { var _q = n.kind === 'chat_mention' ? '?mentions=1' : n.kind === 'chat_thread' ? '?threads=1' : ''; if (window.hlOpenPage) hlOpenPage('/team-chat', _q || undefined); else location.href = '/team-chat' + _q; return; }
   if (!n || !n.candidate_id) return;
   var isFl = S.currentUser && S.currentUser.role === 'freelancer_sourcer';
   if (isFl) {
@@ -28194,8 +28208,8 @@ mark.eb2-hl{background:#fde68a;color:inherit;border-radius:2px;padding:0 1px}
     nav.addEventListener('click', function(e){
       var a = e.target.closest('a[data-mn]'); if (!a) return;
       var k = a.getAttribute('data-mn');
-      if (k === 'schedule') return;                       // real page
       e.preventDefault();
+      if (k === 'schedule') { M.wantDetail = false; hlOpenPage('/schedule'); setTimeout(sync, 60); return; }   // a separate page, shown inside the app
       if (k !== 'more') { try { closeSidebarOnMobile(); } catch (x) {} }
       M.wantDetail = false;
       if (k === 'home') goHome();
@@ -28244,6 +28258,7 @@ mark.eb2-hl{background:#fde68a;color:inherit;border-radius:2px;padding:0 1px}
   function syncNav(){
     var k = 'home';
     if (vis('tasks-view')) k = 'tasks';
+    else if (vis('page-view') && window._HLP && _HLP.cur === '/schedule') k = 'schedule';
     else if (vis('jobs-view') || (vis('mandate-view') && typeof S !== 'undefined' && S && S.activeMandate)) k = 'jobs';
     else if (!vis('mandate-view')) k = 'more';
     document.querySelectorAll('#mob-nav a').forEach(function(a){ a.classList.toggle('on', a.getAttribute('data-mn') === k); });
@@ -28966,6 +28981,94 @@ mark.eb2-hl{background:#fde68a;color:inherit;border-radius:2px;padding:0 1px}
     if (e.origin !== location.origin || !e.data || !e.data.hlFinanceHeight) return;
     var f = document.getElementById('fin-frame');
     if (f) f.style.height = Math.max(600, e.data.hlFinanceHeight + 10) + 'px';
+  });
+})();
+</script>
+<script>
+/* ═══ Separate pages inside the app (Nov 2026) ═══════════════════════════════════
+   Team Chat, Scheduler, Re-engage, Talent Pool, Company Talent Map, Market Intel,
+   Market Pulse, Hot List, Team Activity, Org Map, Learning and Academy are pages of
+   their own. Their sidebar links used to load the whole site again (blank flash, the
+   open job / filters lost, and the app reloaded again on the way back). Now a click
+   shows the page in #page-view, inside the app, like Home or Tasks: the sidebar,
+   search and chat stay. Each page keeps its own frame, so going back to it is
+   instant and it is where you left it (Team Chat's frame is closed when you leave,
+   so its sounds never double the chat button's). Ctrl / ⌘ / middle-click still
+   opens the page in a new browser tab. In the frame, /app-nav.js draws no second
+   menu and hands app links back to this window (modules/app_nav.py). */
+window.__hlShell = true;
+var _HLP = {frames: {}, order: [], cur: '', sb: {}, keep: 4};
+// pages reached from inside another menu item
+_HLP.sb['/finance'] = 'sb-invoicing'; _HLP.sb['/my-calls'] = 'sb-hotlist';
+['/jobmail', '/backup', '/admin/storage'].forEach(function(p){ _HLP.sb[p] = ''; });
+function hlPageAllowed(p){ return Object.prototype.hasOwnProperty.call(_HLP.sb, p); }
+function _hlPageDrop(p){
+  var f = _HLP.frames[p]; if (f && f.parentNode) f.parentNode.removeChild(f);
+  delete _HLP.frames[p]; _HLP.order = _HLP.order.filter(function(x){ return x !== p; });
+}
+function hlOpenPage(path, qs){
+  path = String(path || '').replace(/\/$/, '');
+  if (!hlPageAllowed(path)) { location.href = path + (qs || ''); return; }
+  try { closeSidebarOnMobile(); } catch(e){}
+  _HLP.opening = path;
+  try { _hideAllViews(); } finally { _HLP.opening = ''; }
+  var v = document.getElementById('page-view'); if (!v) { location.href = path + (qs || ''); return; }
+  v.style.display = 'flex';
+  var id = _HLP.sb[path], b = id && document.getElementById(id); if (b) b.className = 'sb-gear active';
+  var hb = document.getElementById('sb-home'); if (hb) hb.classList.remove('active');
+  try { S.settingsOpen = false; } catch(e){}
+  var f = _HLP.frames[path];
+  if (!f) {
+    f = document.createElement('iframe');
+    f.title = (b && (b.querySelector('.sb-nav-title') || {}).textContent) || path.slice(1);
+    f.setAttribute('allow', 'microphone; camera; clipboard-read; clipboard-write; autoplay; display-capture; fullscreen');
+    f.style.cssText = 'flex:1;width:100%;height:100%;border:0;display:block;background:#fff';
+    f.src = path + (qs || '');
+    v.appendChild(f); _HLP.frames[path] = f;
+  } else if (qs) {
+    f.src = path + qs;
+  }
+  Object.keys(_HLP.frames).forEach(function(k){ _HLP.frames[k].style.display = (k === path) ? 'block' : 'none'; });
+  _HLP.order = _HLP.order.filter(function(x){ return x !== path; }).concat([path]);
+  while (_HLP.order.length > _HLP.keep) _hlPageDrop(_HLP.order[0]);     // keep the last few pages ready
+  _HLP.cur = path;
+  _hlDock(path !== '/team-chat');            // the full Team Chat page has its own chat: no second Chat button over it
+  try { writeHash(); } catch(e){}
+}
+function _hlDock(show, n){
+  var d = document.getElementById('hl-chat-dock');
+  if (d) { d.style.display = (show || _HLP.cur !== '/team-chat') ? '' : 'none'; return; }
+  if (!show && (n || 0) < 20) setTimeout(function(){ _hlDock(false, (n || 0) + 1); }, 300);   // the chat button loads after the app
+}
+// Leaving the page view: Team Chat's frame closes (the chat button already polls and chimes)
+(function(){
+  var orig = window._hideAllViews;
+  window._hideAllViews = function(){
+    orig.apply(this, arguments);
+    var v = document.getElementById('page-view'); if (v) v.style.display = 'none';
+    if (_HLP.frames['/team-chat'] && _HLP.opening !== '/team-chat') _hlPageDrop('/team-chat');
+    _HLP.cur = ''; _hlDock(true);
+    Object.keys(_HLP.sb).forEach(function(p){ var b = _HLP.sb[p] && document.getElementById(_HLP.sb[p]); if (b && b.classList.contains('active')) b.className = 'sb-gear'; });
+  };
+})();
+// A link to the app clicked inside a page frame: /?go=tasks, /#mandate/5, /?cand=…
+function hlFromPage(search, hash){
+  var go = new URLSearchParams(search || '').get('go');
+  if (go && /^[a-z]+$/.test(go)) { var el = document.getElementById('sb-' + go); if (el) { el.click(); return; } }
+  if (search && search !== '?') { location.href = '/' + search + (hash || ''); return; }
+  if (hash && hash !== '#') { if (location.hash === hash) readHash(); else location.hash = hash; return; }
+  goHome();
+}
+(function(){
+  document.querySelectorAll('#sidebar a.sb-gear[href^="/"]').forEach(function(a){
+    var p = a.getAttribute('href');
+    if (!/^\/[a-z][a-z-]*$/.test(p)) return;
+    _HLP.sb[p] = a.id;
+    a.addEventListener('click', function(e){
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;   // native new tab / window
+      e.preventDefault();
+      hlOpenPage(p);
+    });
   });
 })();
 </script>

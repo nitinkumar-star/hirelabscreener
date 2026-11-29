@@ -113,6 +113,27 @@ def menu():
 
 _JS = r"""(function(){
   if (window.__hlNav) return; window.__hlNav = true;
+  // Shown inside the app (index.html #page-view, Nov 2026): the app's own sidebar is
+  // right there, so draw no second menu. Links to the app or to another separate page
+  // are handed to the app window instead of loading a second app inside this frame.
+  var shell = null;
+  try { if (window.self !== window.top && window.top.__hlShell) shell = window.top; } catch(e) {}
+  if (shell) {
+    document.addEventListener('click', function(e){
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      if (!a || a.hasAttribute('download')) return;
+      var t = (a.getAttribute('target') || '').toLowerCase();
+      if (t && t !== '_self' && t !== '_top' && t !== '_parent') return;     // new tab links stay new tab
+      var u; try { u = new URL(a.href, location.href); } catch(x) { return; }
+      if (u.origin !== location.origin) return;
+      var p = u.pathname.replace(/\/$/, '') || '/';
+      if (p === '/') { e.preventDefault(); shell.hlFromPage(u.search, u.hash); return; }
+      if (p === location.pathname.replace(/\/$/, '')) return;                 // same page: let it be
+      if (shell.hlPageAllowed && shell.hlPageAllowed(p)) { e.preventDefault(); shell.hlOpenPage(p, u.search); }
+    });
+    return;
+  }
   var MENU = __MENU__;
   // Same rules as the main app: recruiter sub-accounts do not get these (index.html: body.rs-scoped …)
   var RS_IDS = ['sb-crm','sb-bd','sb-invoicing','sb-command','sb-analytics','sb-orgmap','sb-freelancers','sb-admin'];
