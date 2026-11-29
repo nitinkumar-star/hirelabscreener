@@ -64,7 +64,7 @@ MAX_FILE = 25 * 1024 * 1024
 PAGE = 50
 EMOJIS = ['👍', '✅', '🎉', '🔥', '👀', '🙏', '😂', '❤️', '💯', '🚀']
 _MENTION = re.compile(r'<@(\d+)>')
-_REF = re.compile(r'<([cm]):(\d+)>')
+_REF = re.compile(r'<([cms]):(\d+)>')   # s = interview slots card (modules/interview_coord.py)
 _BROADCAST = re.compile(r'(^|\s)@(channel|here|everyone)\b', re.I)
 
 BOT_ID = 0                     # HireLab AI writes as user 0
@@ -302,11 +302,18 @@ def _slug(name):
 def _refs(conn, cid, bodies):
     """Cards for <c:id> / <m:id> in these bodies, as THIS viewer may see them."""
     from modules import access
-    cids, mids = set(), set()
+    cids, mids, sids = set(), set(), set()
     for b in bodies:
         for kind, n in _REF.findall(b or ''):
-            (cids if kind == 'c' else mids).add(int(n))
+            (cids if kind == 'c' else sids if kind == 's' else mids).add(int(n))
     out = {}
+    if sids:
+        try:
+            from modules.interview_coord import ref_card
+            for n in list(sids)[:100]:
+                out['s:%d' % n] = ref_card(conn, cid, n)
+        except Exception as e:
+            print('[team_chat] slot card failed:', e)
     for n in list(cids)[:200]:
         r = conn.execute('SELECT c.id, c.name, c.company, c.designation, c.stage, c.mandate_id, c.experience, '
                          'm.role AS m_role, m.client AS m_client, m.status AS m_status '
@@ -495,7 +502,7 @@ def _plain(conn, cid, body, refs=True):
     names[BOT_ID] = 'HireLab AI'
     s = _MENTION.sub(lambda m: '@' + names.get(int(m.group(1)), 'someone'), body or '')
     if not refs:
-        return _REF.sub(lambda m: '[candidate]' if m.group(1) == 'c' else '[job]', s).strip()
+        return _REF.sub(lambda m: '[candidate]' if m.group(1) == 'c' else '[interview slots]' if m.group(1) == 's' else '[job]', s).strip()
     refs = _refs(conn, cid, [s])
 
     def rr(m):
@@ -504,6 +511,8 @@ def _plain(conn, cid, body, refs=True):
             return x['name']
         if x.get('role'):
             return x['role'] + (' (%s)' % x['client'] if x.get('client') else '')
+        if m.group(1) == 's':
+            return '[interview slots]'
         return '[candidate]' if m.group(1) == 'c' else '[job]'
     return _REF.sub(rr, s).strip()
 
