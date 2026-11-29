@@ -454,7 +454,7 @@
     } else {
       h += '<label class="mem-fl">What is it about?<select class="mem-sel" id="mem-f-scope">'
         + scopes.map(function (s) { return '<option value="' + s[0] + '"' + (s[0] === scope ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('')
-        + '</select>' + (isRecruiter() ? '<span class="hint">To add a note on a candidate, open their profile → Notes.</span>' : '') + '</label>'
+        + '</select>' + (isRecruiter() ? '<span class="hint">To add a note on a candidate, open their profile → Memory.</span>' : '') + '</label>'
         + '<label class="mem-fl" id="mem-f-mrow">Job<select class="mem-sel" id="mem-f-mandate">' + mandateOptions(src.entity_id) + '</select></label>';
     }
     h += '<div class="mem-fr"' + (locked && !note ? ' style="display:none"' : '') + '>'
@@ -577,7 +577,7 @@
     return h;
   }
 
-  // Candidate profile → Notes tab
+  // Candidate profile → Memory tab
   MemUI.mountCandidate = function (cid) {
     cid = +cid;
     var box = $('cp-memory-' + cid);
@@ -623,7 +623,7 @@
     });
   };
 
-  // Job (mandate) page → Notes tab
+  // Job (mandate) page → Memory tab
   MemUI.mountMandate = function (el, mid) {
     mid = +mid;
     if (!el) return;
@@ -645,7 +645,7 @@
           + '</div>';
         var cn = m.candidate_notes || [];
         h += '<div class="mem-sec"><h3>Notes on this job’s candidates <span class="mem-b">' + cn.length + '</span></h3>'
-          + noteList(cn, { showEntity: true }, 'No candidate notes yet. Add them from a candidate’s profile → Notes.') + '</div>';
+          + noteList(cn, { showEntity: true }, 'No candidate notes yet. Add them from a candidate’s profile → Memory.') + '</div>';
         var c = j.client, ccount = c ? (c.notes || []).length + (c.people_notes || []).length : 0;
         h += '<div class="mem-sec"><details' + (ccount ? ' open' : '') + '><summary>Client notes (' + ccount + ')</summary>'
           + (clientGroups(c) || '<div class="mem-empty" style="text-align:left;padding:10px 0">No notes on ' + esc(m.client || 'this client') + ' yet.</div>') + '</details></div>';
