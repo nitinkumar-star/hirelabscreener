@@ -78,6 +78,7 @@ _MODULE_NAMES = [
     'ai_meter',        # AI cost meter in ₹: per agency and per recruiter
     'perf',            # Speed: indexes on the core tables (candidates, stage_history, events …)
     'learning',        # Learning: Electrical Industry Explorer, edits saved per agency (/learning)
+    'interview_coord', # Interview Coordination: availability slots -> chat card -> lock / cancel (candidate profile tab)
     'team_chat',       # Team Chat: channels, DMs, threads, @mentions, files, candidate/job cards (/team-chat)
     'chat_calls',      # Team Chat: audio / video calls + screen sharing (WebRTC, /call/<id>)
     'bd_calling',      # BD workspace -> Calling: cold-calling sheet, understanding, AI e-mails, follow-ups (/api/bd/calling)

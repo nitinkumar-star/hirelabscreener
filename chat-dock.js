@@ -61,11 +61,16 @@
     s = s.replace(/(^|\s)@(channel|here|everyone)\b/gi, '$1<span class="at me">@$2</span>');
     s = s.replace(/&lt;call:(\d+)&gt;/g, function(_, id){ var c = window.HLCalls && HLCalls.active[id];
       return c ? '<button class="joinc" data-a="joincall" data-call="'+id+'">🔴 Join · '+c.people.length+'</button>' : ''; });
+    s = s.replace(/&lt;s:(\d+)&gt;/g, function(_, id){ var r = S.refs['s:' + id];
+      if (!r || r.restricted || r.missing) return '';
+      var lk = (r.slots || []).filter(function(x){ return x.status === 'locked'; })[0];
+      var lbl = lk ? '🔒 ' + esc(lk.nice || lk.slot_at) : r.status === 'cancelled' ? '📅 slots cancelled' : '📅 ' + (r.slots || []).filter(function(x){ return x.status === 'open'; }).length + ' slots to lock';
+      return '<a class="ref" href="/team-chat" target="_blank" rel="noopener" title="Open Team Chat to lock a slot">' + lbl + '</a>'; });
     s = s.replace(/&lt;([cm]):(\d+)&gt;/g, function(_, k, id){ var r = S.refs[k + ':' + id], h = refHref(r, k, id);
       return h ? '<a class="ref" href="'+h+'">'+(k==='c'?'👤 ':'💼 ')+esc(refName(r, k))+(r && r.stage ? ' · ' + esc(r.stage) : '')+'</a>' : '<span class="ref dim">'+(k==='c'?'👤 ':'💼 ')+esc(refName(r, k))+'</span>'; });
     return s.replace(/\n/g, '<br>');
   }
-  function plain(body){ return String(body || '').replace(/<call:\d+>\s*/g, '').replace(/<@(\d+)>/g, function(_, id){ return '@' + uname(+id); }).replace(/<([cm]):(\d+)>/g, function(_, k, id){ return refName(S.refs[k + ':' + id], k); }).trim(); }
+  function plain(body){ return String(body || '').replace(/<call:\d+>\s*/g, '').replace(/<@(\d+)>/g, function(_, id){ return '@' + uname(+id); }).replace(/<s:\d+>/g, '📅 slots').replace(/<([cm]):(\d+)>/g, function(_, k, id){ return refName(S.refs[k + ':' + id], k); }).trim(); }
   function mentionsMe(b){ return new RegExp('<@' + S.me + '>').test(b || '') || /(^|\s)@(channel|here|everyone)\b/i.test(b || ''); }
   function maxWins(){ var w = window.innerWidth; return w < 700 ? 1 : Math.max(1, Math.min(3, Math.floor((w - 380) / 336))); }
   function isPhone(){ return window.innerWidth < 700; }

@@ -222,6 +222,15 @@ mark{background:#FDE68A;color:inherit;border-radius:3px;padding:0 1px}
 .card .n a{color:var(--ink);text-decoration:none}
 .card .n a:hover{text-decoration:underline}
 .cacts{display:flex;flex-wrap:wrap;gap:5px;padding-top:6px;border-top:1px dashed var(--line)}
+/* interview slots card (<s:ID>, modules/interview_coord.py) */
+.card.slots{flex-direction:column;gap:6px;max-width:460px;border-left-color:#C7841E}
+.card.slots .sl{display:flex;align-items:center;gap:8px;justify-content:space-between;padding:5px 0;border-top:1px dashed var(--line);font-size:13px}
+.card.slots .sl.locked{font-weight:700;color:#0F6E56}
+.card.slots .sl.released,.card.slots .sl.cancelled{color:var(--muted)}
+.card.slots .sl.cancelled .t{text-decoration:line-through}
+.card.slots .sl button{border:1px solid var(--line);background:var(--soft);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;cursor:pointer;color:#344054}
+.card.slots .sl button.lk{background:#0F6E56;border-color:#0F6E56;color:#fff}
+.card.slots .sl button.cx{color:#B42318}
 .cacts button{border:1px solid var(--line);background:var(--soft);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;cursor:pointer;color:#344054}
 .cacts button:hover{border-color:var(--brand);color:var(--brand);background:var(--brand-soft)}
 .av.bot{background:linear-gradient(135deg,#7A5AF8,#0F6E56)!important}
@@ -331,6 +340,7 @@ function fmt(body){
   s = s.replace(/(^|\s)@(channel|here|everyone)\b/gi, '$1<span class="at me">@$2</span>');
   s = s.replace(/&lt;call:(\d+)&gt;/g, function(_, id){ var c = window.HLCalls && HLCalls.active[id];
     return c ? '<button class="joinc" data-act="joincall" data-call="'+id+'">🔴 Join · '+c.people.length+' in call</button>' : ''; });
+  s = s.replace(/\s*&lt;s:(\d+)&gt;/g, '');
   s = s.replace(/&lt;([cm]):(\d+)&gt;/g, function(_, k, id){ var r = S.refs[k + ':' + id] || {}; return '<a class="rlink" href="'+refHref(r, k, id)+'">' + esc(refName(r, k)) + '</a>'; });
   s = s.replace(/\n/g, '<br>');
   s = s.replace(/\u0000B(\d+)\u0000/g, function(_, i){ return '<pre>' + esc(blocks[+i]) + '</pre>'; });
@@ -345,18 +355,51 @@ function refHref(r, k, id){
   if (r.restricted || r.missing) return 'javascript:void(0)';
   return k === 'c' ? '/?cand=' + id + (r.mandate_id ? '&mid=' + r.mandate_id : '') : '/#mandate/' + id;
 }
-function cardsFor(body){
+function cardsFor(body, slotsOnly){
   var seen = {}, out = '';
-  String(body || '').replace(/<([cm]):(\d+)>/g, function(_, k, id){
-    var key = k + ':' + id; if (seen[key]) return ''; seen[key] = 1;
+  String(body || '').replace(/<([cms]):(\d+)>/g, function(_, k, id){
+    var key = k + ':' + id; if (seen[key] || (slotsOnly && k !== 's')) return ''; seen[key] = 1;
     out += refCard(S.refs[key] || {}, k, id); return '';
   });
   return out ? '<div class="cards">' + out + '</div>' : '';
 }
 function refCard(r, k, id){
+  if (k === 's') return slotCard(r, id);
   if (r.restricted || r.missing) return '<span class="card dim"><span><span class="k">'+(k==='c'?'Candidate':'Job')+'</span><br>'+(r.restricted?'You do not have access to this '+(k==='c'?'candidate':'job')+'.':'This was deleted.')+'</span></span>';
   if (k === 'c') return '<div class="card cand"><div class="ctop"><span style="font-size:22px">👤</span><span><span class="k">Candidate</span><br><span class="n"><a href="'+refHref(r,k,id)+'" target="_blank" rel="noopener" title="Open in HireLab">'+esc(r.name)+' ↗</a></span><br><span class="s">'+esc([r.designation, r.company].filter(Boolean).join(' · '))+(r.experience ? ' · ' + esc(r.experience) + ' yrs' : '')+'</span>'+(r.job ? '<br><span class="s">For: '+esc(r.job)+'</span>' : '')+(r.stage ? '<br><span class="stage">'+esc(r.stage)+'</span>' : '')+'</span></div>'+cardActs(id, r)+'</div>';
   return '<a class="card job" href="'+refHref(r,k,id)+'" target="_blank" rel="noopener"><span style="font-size:22px">💼</span><span><span class="k">Job</span><br><span class="n">'+esc(r.role)+'</span><br><span class="s">'+esc([r.client, r.location].filter(Boolean).join(' · '))+'</span><br><span class="s">'+(+r.candidates||0)+' candidates · '+esc(r.status||'')+'</span></span></a>';
+}
+function slotCard(r, id){
+  if (r.restricted || r.missing) return '<span class="card dim"><span><span class="k">Interview slots</span><br>'+(r.restricted?'You do not have access to this candidate.':'This was deleted.')+'</span></span>';
+  var ro = S.view && S.view.readonly, st = {open:'Open', locked:'🔒 Locked', released:'Not needed', cancelled:'Cancelled'};
+  var head = r.status === 'locked' ? 'Slot locked' : r.status === 'cancelled' ? 'Cancelled — new slots needed' : 'Lock one slot';
+  var rows = (r.slots || []).map(function(x){
+    var b = '';
+    if (!ro && x.status === 'open' && r.status === 'open') b += '<button class="lk" data-sact="lock" data-sid="'+x.id+'" data-aid="'+id+'" title="Book the interview at this time">🔒 Lock</button>';
+    if (!ro && r.can_cancel && (x.status === 'open' || x.status === 'locked')) b += ' <button class="cx" data-sact="cancel" data-sid="'+x.id+'" data-aid="'+id+'" title="Main recruiter: cancel this slot">✕ Cancel</button>';
+    return '<div class="sl '+esc(x.status)+'"><span class="t">'+esc(x.nice || x.slot_at)+'</span><span>'+(b || '<span class="s">'+esc(st[x.status] || x.status)+(x.status==='locked'&&x.locked_by_name?' · '+esc(x.locked_by_name):'')+'</span>')+'</span></div>';
+  }).join('');
+  var href = '/?cand=' + r.candidate_id + (r.mandate_id ? '&mid=' + r.mandate_id : '');
+  return '<div class="card slots"><div><span class="k">📅 Interview coordination · '+esc(r.round_name || 'Interview')+(r.mode?' · '+esc(r.mode):'')+'</span><br>'
+    + '<span class="n"><a href="'+href+'" target="_blank" rel="noopener" title="Open in HireLab">'+esc(r.cand_name || 'Candidate')+' ↗</a></span> <span class="s">· '+esc(head)+'</span>'
+    + (r.note ? '<br><span class="s">'+esc(r.note)+'</span>' : '') + '</div>' + rows
+    + (r.status === 'cancelled' && r.can_cancel ? '<div class="s"><a href="'+href+'" target="_blank" rel="noopener">+ Add new slots in the profile ↗</a></div>' : '')
+    + '</div>';
+}
+function slotAction(el){
+  var a = el.dataset.sact, sid = +el.dataset.sid, aid = +el.dataset.aid, body = {};
+  if (a === 'cancel'){
+    var why = prompt('Cancel this slot? Reason (optional):', '');
+    if (why === null) return; body.reason = why;
+  }
+  el.disabled = true;
+  ats('/interview-coord/slots/' + sid + '/' + a, body).then(function(j){
+    el.disabled = false;
+    if (!j.ok){ toast(j.error || 'Could not update the slot'); return; }
+    if (j.card) S.refs['s:' + aid] = j.card;
+    toast(a === 'lock' ? '🔒 Slot locked — interview booked' : '❌ Slot cancelled');
+    afterChange(false);
+  });
 }
 function cardActs(id, r){
   if (S.view && S.view.readonly) return '';
@@ -367,7 +410,7 @@ function cardActs(id, r){
 }
 function plain(body){
   return String(body || '').replace(/<call:\d+>\s*/g, '').replace(/<@(\d+)>/g, function(_, id){ return '@' + uname(+id); })
-    .replace(/<([cm]):(\d+)>/g, function(_, k, id){ return refName(S.refs[k + ':' + id] || {}, k); }).trim();
+    .replace(/<s:\d+>/g, '').replace(/<([cm]):(\d+)>/g, function(_, k, id){ return refName(S.refs[k + ':' + id] || {}, k); }).trim();
 }
 function mentionsMe(body){ return new RegExp('<@' + S.me + '>').test(body||'') || /(^|\s)@(channel|here|everyone)\b/i.test(body||''); }
 
@@ -428,7 +471,7 @@ function msgHtml(m, prev, opts){
     var tk = opts.readonly ? '' : ticks(m, opts.inThread);
     if (m.body) h += '<div class="mb">'+fmt(m.body)+(m.edited_at?' <span class="ed">(edited)</span>':'')+tk+'</div>';
     if (m.file) h += fileHtml(m) + (m.body ? '' : tk);
-    if (!/^(🔁|👉|📅|➕) /.test(m.body || '')) h += cardsFor(m.body);      // action notes: the name link is enough
+    h += cardsFor(m.body, /^(🔁|👉|📅|➕) /.test(m.body || ''));      // action notes: the name link is enough (slot cards still show)
     if (m.reactions && m.reactions.length) h += '<div class="reacts">' + m.reactions.map(function(r){
       var me = r.users.indexOf(S.me) >= 0;
       return '<button class="rx'+(me?' mine':'')+'" data-react="'+m.id+'" data-e="'+esc(r.emoji)+'" title="'+esc(r.users.map(uname).join(', '))+'">'+r.emoji+' '+r.users.length+'</button>';
@@ -1022,6 +1065,7 @@ document.addEventListener('click', function(e){
   if (pop && !t.closest('.pop') && !t.closest('[data-act=emoji],[data-act=emojiins],[data-act=chmenu],[data-act=later],[data-cact=stage]')) closePop();
   var el;
   if ((el = t.closest('[data-cact]'))){ e.preventDefault(); cardAction(el); return; }
+  if ((el = t.closest('[data-sact]'))){ e.preventDefault(); slotAction(el); return; }
   if ((el = t.closest('[data-ch]'))){ openChannel(+el.dataset.ch); return; }
   if ((el = t.closest('[data-dm]'))){ var u = +el.dataset.dm; var c = S.channels.filter(function(x){ return x.kind === 'dm' && dmOther(x) === u; })[0];
     if (c){ openChannel(c.id); return; } api('POST', '/dm', {user: u}).then(function(r){ if (!r.ok){ toast(r.error); return; } refresh().then(function(){ openChannel(r.id); }); }); return; }
@@ -1074,7 +1118,7 @@ document.addEventListener('click', function(e){
   else if (a === 'edit' && msg){
     var row = el.closest('.m'); var body = row.querySelector('.mb');
     var cur = String(msg.body || '').replace(/<@(\d+)>/g, function(_, id){ return '@' + uname(+id); });
-    var refsTail = (cur.match(/<[cm]:\d+>/g) || []).join(' '); cur = cur.replace(/<[cm]:\d+>/g, '').trim();
+    var refsTail = (cur.match(/<[cms]:\d+>/g) || []).join(' '); cur = cur.replace(/<[cms]:\d+>/g, '').trim();
     body.innerHTML = '<div class="comp" style="margin:4px 0"><textarea id="ta-edit">'+esc(cur)+'</textarea><div class="bar"><span style="font-size:12px;color:var(--muted);padding-left:6px">Enter to save · Esc to cancel</span><button class="send" data-act="saveedit" data-mid="'+mid+'">Save</button></div></div>';
     var te = $('#ta-edit'); te.dataset.tail = refsTail; autosize(te); te.focus(); te.setSelectionRange(te.value.length, te.value.length);
   }

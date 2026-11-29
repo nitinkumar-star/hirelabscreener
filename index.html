@@ -1449,10 +1449,10 @@ body{font-size:14px !important; line-height:1.5}
           <span id="ds-status" style="font-size:11px;color:#888;flex:1"></span>
         </div>
         <div style="margin-top:10px;padding-top:10px;border-top:0.5px solid #f0f0f0;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <span style="font-size:11px;color:#888">Option 2 &#8212; Upload Resume (PDF/DOCX)</span>
+          <span style="font-size:11px;color:#888">Option 2 &#8212; Upload Resume (PDF / Word) &middot; the CV file is saved on the profile</span>
           <label class="btn btn-o" style="cursor:pointer;font-size:11px">
-            Upload PDF/DOCX
-            <input type="file" id="ac-resume-input" accept=".pdf,.docx" style="display:none" onchange="parseACResume(this)">
+            Upload PDF / Word
+            <input type="file" id="ac-resume-input" accept=".pdf,.doc,.docx" style="display:none" onchange="parseACResume(this)">
           </label>
           <span id="ac-resume-status" style="font-size:11px;color:#1D9E75;flex:1"></span>
         </div>
@@ -1527,42 +1527,18 @@ body{font-size:14px !important; line-height:1.5}
       </div>
     </div>
 
-    <!-- TAB 3: UPLOAD RESUME -->
+    <!-- TAB 3: UPLOAD RESUME (Nov 2026): one or many CVs -> each becomes a candidate
+         on this job WITH the CV file attached (same server route as Talent > Upload CVs). -->
     <div id="ac-tab-resume" style="display:none;padding:16px">
-      <div style="border:2px dashed #ccc;border-radius:8px;padding:20px;text-align:center;margin-bottom:12px" id="resume-drop-zone">
-        <div style="font-size:28px;margin-bottom:8px">&#128196;</div>
-        <div style="font-size:13px;font-weight:500;margin-bottom:4px">Upload Resume Files</div>
-        <div style="font-size:11px;color:#888;margin-bottom:12px">PDF or DOCX &#8212; Select multiple files at once</div>
-        <label class="btn btn-g" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">
-          Choose Files (Multiple)
-          <input type="file" id="resume-file-input" accept=".pdf,.docx" multiple style="display:none" onchange="handleResumeUpload(this)">
-        </label>
-        <div style="font-size:10px;color:#aaa;margin-top:8px">Supports multiple selection</div>
-      </div>
-      <div id="multi-resume-queue" style="display:none;margin-bottom:10px"></div>
-      <div id="resume-parse-status" style="display:none;padding:9px 12px;border-radius:6px;font-size:12px;margin-bottom:10px"></div>
-      <div id="resume-fields" style="display:none;max-height:300px;overflow-y:auto">
-        <div style="font-size:11px;font-weight:500;color:#0F6E56;margin-bottom:10px;padding:7px 10px;background:#E1F5EE;border-radius:5px">
-          Resume parsed &#8212; verify details below
-        </div>
-        <div class="g2">
-          <div class="fg-row"><label>Name *</label><input class="inp" id="rv-name"></div>
-          <div class="fg-row"><label>Company *</label><input class="inp" id="rv-company"></div>
-          <div class="fg-row"><label>Phone</label><input class="inp" id="rv-phone"></div>
-          <div class="fg-row"><label>Email</label><input class="inp" id="rv-email"></div>
-          <div class="fg-row"><label>Designation</label><input class="inp" id="rv-designation"></div>
-          <div class="fg-row"><label>Experience (yrs)</label><input class="inp" id="rv-exp" type="number" step="0.5"></div>
-          <div class="fg-row"><label>Current CTC (LPA)</label><input class="inp" id="rv-ctc" type="number" step="0.5"></div>
-          <div class="fg-row"><label>Expected CTC (LPA)</label><input class="inp" id="rv-ectc" type="number" step="0.5"></div>
-          <div class="fg-row"><label>Notice (days)</label><input class="inp" id="rv-notice" type="number"></div>
-          <div class="fg-row"><label>Location</label><input class="inp" id="rv-location"></div>
-        </div>
-        <div class="fg-row"><label>Key Skills</label><input class="inp" id="rv-skills"></div>
-        <div class="fg-row"><label>Summary</label><textarea class="ta" id="rv-summary" rows="2"></textarea></div>
-      </div>
+      <label class="tcup-drop" id="acup-drop" style="margin-top:0">
+        <input type="file" id="resume-file-input" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple style="display:none" onchange="acUpAdd(this.files);this.value=''">
+        <b>Choose CV files</b> or drop them here
+        <span>PDF or Word (.doc / .docx) &middot; select as many as you like (Ctrl / Shift + click)</span>
+      </label>
+      <div id="acup-list"></div>
+      <p style="font-size:12px;color:#667085;margin:10px 0 0;line-height:1.5">Each CV is read by AI and added to this job at <b>Screening</b>, with the CV file saved on the profile. Someone already in your database (same e-mail or phone) is not added twice.</p>
       <div style="padding:10px 0 0;display:flex;justify-content:flex-end;gap:8px">
-        <button class="btn btn-o" onclick="closeModal('modal-add-candidate')">Cancel</button>
-        <button class="btn btn-g" id="rv-add-btn" onclick="addFromResume()" style="display:none">Add to Pipeline</button>
+        <button class="btn btn-o" onclick="closeModal('modal-add-candidate')">Close</button>
       </div>
     </div>
 
@@ -8276,7 +8252,7 @@ function renderProfileDetail(c){
 
   // Tab bar (all 8 kept)
   // AI Analysis tab removed and Resume tab folded into the "View CV" button (Oct 2026).
-  var tabs=[['overview','Overview'],['jobs','Job Matching'],['pitch','Pitch'],['billing','Placement &amp; Billing'],['comms','Communications'],['notes','Memory'],['call','Call Analysis'],['agent','&#10024; AI Agent']];
+  var tabs=[['overview','Overview'],['jobs','Job Matching'],['pitch','Pitch'],['coord','&#128197; Interview Coordination'],['billing','Placement &amp; Billing'],['comms','Communications'],['notes','Memory'],['call','Call Analysis'],['agent','&#10024; AI Agent']];
   html+='<div class="cp-tabbar">'+tabs.map(function(t){return '<button class="cp-tab'+(t[0]==='overview'?' active':'')+'" id="cp-tab-'+t[0]+'" data-cptab="'+t[0]+'" onclick="cpTab(\''+t[0]+'\')">'+t[1]+'</button>';}).join('')+'</div>';
 
   // Overview
@@ -8301,6 +8277,8 @@ function renderProfileDetail(c){
   // AI Agent (instruction -> approved e-mail / WhatsApp draft / reminder)
   html+='<div class="cp-pane" id="cp-pane-agent" style="display:none"><div id="cp-agent-'+c.id+'"></div></div>';
   html+='<div class="cp-pane" id="cp-pane-notes" style="display:none"><div id="cp-memory-'+c.id+'"></div></div>';
+  // Interview Coordination (Nov 2026): several date/time options -> chat to the concerned recruiter -> lock one
+  html+='<div class="cp-pane" id="cp-pane-coord" style="display:none"><div id="cp-coord-'+c.id+'"></div></div>';
   // History pane removed — Candidate Journey now renders inline under Notes in Overview.
 
   el.innerHTML=html;
@@ -8442,7 +8420,7 @@ function w1NextStepFill(cid, rems){
 }
 
 function cpTab(name){
-  ['overview','jobs','pitch','billing','resume','comms','call','agent','notes'].forEach(function(t){
+  ['overview','jobs','pitch','coord','billing','resume','comms','call','agent','notes'].forEach(function(t){
     var p=document.getElementById('cp-pane-'+t); if(p) p.style.display=(t===name)?'block':'none';
     var b=document.getElementById('cp-tab-'+t); if(b) b.classList.toggle('active', t===name);
   });
@@ -8457,6 +8435,91 @@ function cpTab(name){
   if(name==='billing'){ try{ cpLoadBilling(cid); }catch(e){} }
   if(name==='agent'){ cpLoadAgent(cid); }
   if(name==='notes'){ if(window.MemUI) MemUI.mountCandidate(cid); }
+  if(name==='coord'){ cpLoadCoord(cid); }
+}
+
+// ── Interview Coordination tab (Nov 2026) — server: modules/interview_coord.py ──
+// Fill several possible interview date/times -> the candidate moves to
+// "Interview Inprocess" and the concerned recruiter gets a Team Chat message
+// with the slots. Anyone can lock one (here or in the chat card); the main
+// recruiter can cancel a slot and add new ones.
+window._cpCoord = window._cpCoord || {};
+function _coordDefault(){ var d=new Date(Date.now()+864e5); d.setHours(11,0,0,0); var p=function(n){return (n<10?'0':'')+n;}; return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T11:00'; }
+function _coordRow(v){ return '<div class="cco-row"><input type="datetime-local" class="inp cco-dt" value="'+esc(v||'')+'" aria-label="Date and time"><button type="button" class="w1-btn ic" title="Remove" aria-label="Remove slot" onclick="var r=this.parentElement;if(r.parentElement.children.length>1)r.remove();else r.querySelector(\'input\').value=\'\';">&times;</button></div>'; }
+function coordAddRow(cid){ var box=document.getElementById('cco-rows-'+cid); if(!box) return; var last=box.querySelectorAll('.cco-dt'); var v=last.length?last[last.length-1].value:''; var nv='';
+  if(v){ var d=new Date(v); d.setHours(d.getHours()+2); var p=function(n){return (n<10?'0':'')+n;}; nv=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes()); }
+  box.insertAdjacentHTML('beforeend', _coordRow(nv)); }
+async function cpLoadCoord(cid){
+  var el=document.getElementById('cp-coord-'+cid); if(!el) return;
+  if(!el.innerHTML) el.innerHTML='<div class="loading" style="padding:12px"><div class="spinner"></div>Loading…</div>';
+  var r=await req('GET','/candidates/'+cid+'/interview-coord');
+  if(!r||!r.ok){ el.innerHTML='<div class="cp-card2" style="color:#B42318">'+esc((r&&r.error)||'Could not load')+'</div>'; return; }
+  window._cpCoord[cid]=r; _coordPaint(cid);
+}
+function _coordPaint(cid){
+  var el=document.getElementById('cp-coord-'+cid), r=window._cpCoord[cid]; if(!el||!r) return;
+  var conc=(r.concerned||[]).map(function(u){return u.id;});
+  var team=r.team||[];
+  var who='<div class="cco-who">'+(team.length?team.map(function(u){ return '<label><input type="checkbox" class="cco-to" value="'+u.id+'"'+(conc.indexOf(u.id)>=0?' checked':'')+'> '+esc(u.name)+(conc.indexOf(u.id)>=0?' <span class="cco-tag">concerned</span>':'')+'</label>'; }).join(''):'<span class="w1-hint">No teammate to message (only you in the team).</span>')+'</div>';
+  var open=(r.requests||[]).filter(function(q){ return q.status!=='cancelled'; });
+  var form='<div class="cp-card2"><div class="cp-lbl2">Add interview availability</div>'
+    +'<div class="w1-hint" style="margin-bottom:8px">Add every date &amp; time the candidate / client can do. The candidate moves to <b>Interview Inprocess</b> and the recruiter(s) ticked below get a Team Chat message to lock one.</div>'
+    +'<div class="cco-grid"><label>Round<input class="inp" id="cco-round-'+cid+'" maxlength="80" value="'+(open.length?'Round '+(open.length+1):'Round 1')+'"></label>'
+    +'<label>Mode<select class="inp" id="cco-mode-'+cid+'"><option value="video">Video</option><option value="phone">Phone</option><option value="in_person">In person</option></select></label></div>'
+    +'<div class="cp-lbl2" style="margin-top:10px">Date &amp; time options</div>'
+    +'<div id="cco-rows-'+cid+'">'+_coordRow(_coordDefault())+'</div>'
+    +'<button type="button" class="w1-btn" style="margin-top:6px" onclick="coordAddRow('+cid+')">+ Add another slot</button>'
+    +'<label style="display:block;margin-top:10px;font-size:12px">Note (optional)<input class="inp" id="cco-note-'+cid+'" maxlength="500" placeholder="e.g. Candidate prefers evenings; client panel: Plant Head" style="width:100%"></label>'
+    +'<div class="cp-lbl2" style="margin-top:10px">Send to (Team Chat)</div>'+who
+    +'<div style="margin-top:12px;display:flex;gap:8px;align-items:center"><button type="button" class="w1-btn pri" id="cco-save-'+cid+'" onclick="coordSave('+cid+')">Save slots &amp; message recruiter</button><span id="cco-st-'+cid+'" class="w1-hint"></span></div></div>';
+  var list=(r.requests||[]).map(function(q){ return _coordReq(cid, q); }).join('');
+  el.innerHTML=(list?'<div class="cp-card2"><div class="cp-lbl2">Slots</div>'+list+'</div>':'')+form;
+}
+function _coordReq(cid, q){
+  var badge={open:['#FFF4E5','#B54708','Waiting to lock'],locked:['#E1F5EE','#0F6E56','Locked'],cancelled:['#FEF3F2','#B42318','Cancelled']}[q.status]||['#eee','#555',q.status];
+  var rows=(q.slots||[]).map(function(x){
+    var acts='';
+    if(x.status==='open' && q.status==='open') acts+='<button type="button" class="w1-btn pri" style="padding:3px 10px;font-size:12px" onclick="coordAct('+cid+','+x.id+',\'lock\')">&#128274; Lock</button>';
+    if(q.can_cancel && (x.status==='open'||x.status==='locked')) acts+=' <button type="button" class="w1-btn dang" style="padding:3px 10px;font-size:12px" onclick="coordAct('+cid+','+x.id+',\'cancel\')">&#10005; Cancel</button>';
+    var info={locked:'&#128274; Locked'+(x.locked_by_name?' by '+esc(x.locked_by_name):'')+' &middot; interview booked',released:'Not needed',cancelled:'Cancelled'+(x.cancelled_by_name?' by '+esc(x.cancelled_by_name):'')+(x.cancel_reason?' &mdash; '+esc(x.cancel_reason):''),open:'Open'}[x.status]||esc(x.status);
+    return '<div class="cco-slot cco-'+esc(x.status)+'"><div><div class="t">'+esc(x.nice||x.slot_at)+'</div><div class="w1-hint">'+info+'</div></div><div style="white-space:nowrap">'+acts+'</div></div>';
+  }).join('');
+  var to=(q.recipients||[]).map(function(u){return esc(u.name);}).join(', ');
+  return '<div class="cco-req"><div class="cco-head"><b>'+esc(q.round_name||'Interview')+'</b>'+(q.mode?' &middot; '+esc({video:'Video',phone:'Phone',in_person:'In person'}[q.mode]||q.mode):'')
+    +' <span class="cco-badge" style="background:'+badge[0]+';color:'+badge[1]+'">'+badge[2]+'</span>'
+    +'<span class="w1-hint" style="margin-left:auto">by '+esc(q.created_by_name||'')+' &middot; '+esc((q.created_at||'').slice(0,16).replace('T',' '))+(to?' &middot; sent to '+to:'')+'</span></div>'
+    +(q.note?'<div class="w1-hint" style="margin:4px 0">'+esc(q.note)+'</div>':'')+rows+'</div>';
+}
+async function coordSave(cid){
+  var box=document.getElementById('cco-rows-'+cid); if(!box) return;
+  var slots=[].slice.call(box.querySelectorAll('.cco-dt')).map(function(i){ return (i.value||'').slice(0,16); }).filter(Boolean);
+  if(!slots.length){ toast('&#9888;&#65039;','Add at least one date & time'); return; }
+  var notify=[].slice.call(document.querySelectorAll('#cp-coord-'+cid+' .cco-to:checked')).map(function(i){ return +i.value; });
+  var btn=document.getElementById('cco-save-'+cid), st=document.getElementById('cco-st-'+cid);
+  if(btn) btn.disabled=true; if(st) st.textContent='Saving…';
+  var body={slots:slots, round_name:(document.getElementById('cco-round-'+cid)||{}).value||'Interview',
+            mode:(document.getElementById('cco-mode-'+cid)||{}).value||'', note:(document.getElementById('cco-note-'+cid)||{}).value||''};
+  if(notify.length) body.notify=notify; else body.notify=[0];   // nobody ticked: save without a chat message
+  var r=await req('POST','/candidates/'+cid+'/interview-coord', body);
+  if(btn) btn.disabled=false;
+  if(!r||!r.ok){ if(st) st.textContent=''; toast('&#9888;&#65039;',(r&&r.error)||'Could not save'); return; }
+  var sent=(r.sent_to||[]).map(function(u){return u.name;}).join(', ');
+  toast('&#9989;', slots.length+' slot'+(slots.length>1?'s':'')+' saved'+(sent?' · message sent to '+sent:'')+(r.stage_moved?' · stage → Interview Inprocess':''));
+  if(r.stage_moved) _coordStage(cid, r.stage);
+  cpLoadCoord(cid); try{ cpLoadInterviews(cid); }catch(e){} try{ cpLoadHistory(cid); }catch(e){}
+}
+function _coordStage(cid, stage){
+  var sel=document.getElementById('prof-stage-sel');
+  if(sel && +sel.getAttribute('data-cid')===+cid){ sel.value=stage; sel.style.color=stageDot(stage); var n=document.getElementById('w1-next-'+cid); if(n) n.innerHTML=w1NextStageBtn(cid, stage); }
+  try{ var c=(S.candidates||[]).find(function(x){return x.id===cid;}); if(c) c.stage=stage; }catch(e){}
+}
+async function coordAct(cid, sid, act){
+  var body={};
+  if(act==='cancel'){ var why=prompt('Cancel this slot? If it was locked, the booked interview is marked cancelled.\nReason (optional):',''); if(why===null) return; body.reason=why; }
+  var r=await req('POST','/interview-coord/slots/'+sid+'/'+act, body);
+  if(!r||!r.ok){ toast('&#9888;&#65039;',(r&&r.error)||'Could not update'); return; }
+  toast('&#9989;', act==='lock'?'Slot locked — interview booked':'Slot cancelled — add new slots below');
+  cpLoadCoord(cid); try{ cpLoadInterviews(cid); }catch(e){}
 }
 
 
@@ -11698,7 +11761,7 @@ async function setStatus(status){
 
 // ── ADD CANDIDATE MANUAL ───────────────────────────────────────────────────
 function openAddCandidateModal(){clearACForm();openModal('modal-add-candidate');}
-function clearACForm(){['ac-raw','ac-name','ac-company','ac-phone','ac-email','ac-designation','ac-exp','ac-ctc','ac-ectc','ac-notice','ac-location','ac-skills','ac-summary'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});const s=document.getElementById('ds-status');if(s)s.textContent='';
+function clearACForm(){window._acResumeFile=null;var _rs=document.getElementById('ac-resume-status');if(_rs)_rs.textContent='';['ac-raw','ac-name','ac-company','ac-phone','ac-email','ac-designation','ac-exp','ac-ctc','ac-ectc','ac-notice','ac-location','ac-skills','ac-summary'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});const s=document.getElementById('ds-status');if(s)s.textContent='';
 const dst=document.getElementById('ac-dest');if(dst){dst.value='mandate';acDestHint();}
 const sr=document.getElementById('ac-source');if(sr){sr.value='manual';acSourceHint();}}
 async function parseWithDeepSeek(){
@@ -11743,8 +11806,18 @@ async function addCandidateManual(){
   }
   const r=await req('POST','/mandates/'+target+'/candidates/manual',{name,company,phone:v('ac-phone'),email:v('ac-email'),designation:v('ac-designation'),experience:parseFloat(v('ac-exp'))||0,ctc_current:parseFloat(v('ac-ctc'))||0,ctc_expected:parseFloat(v('ac-ectc'))||0,notice_period:parseInt(v('ac-notice'))||0,location:v('ac-location'),career_summary:v('ac-summary'),key_skills:skills,source_channel:src,referrer_name:v('ac-referrer')});
   if(r.ok){
+    // The CV read in "Option 2" is stored on the new profile (it used to be
+    // parsed only, so the recruiter had to upload the same file again).
+    var cvNote='';
+    if(window._acResumeFile && r.id){
+      var fd=new FormData(); fd.append('cv', window._acResumeFile);
+      var cr=await reqFile('/candidates/'+r.id+'/cv', fd);
+      cvNote = (cr&&cr.ok) ? ' with CV' : '';
+      if(!(cr&&cr.ok)) toast('&#9888;&#65039;','Candidate added, but the CV could not be saved: '+((cr&&cr.error)||'upload failed'));
+      window._acResumeFile=null;
+    }
     closeModal('modal-add-candidate');
-    toast('✅',name+(toCentral?' saved to Central Database':' added to Screening'));
+    toast('✅',name+(toCentral?' saved to Central Database':' added to Screening')+cvNote);
     if(!toCentral) renderPipeline(document.getElementById('content'));
   }
   else toast('&#9888;&#65039;',r.error||'Add failed');
@@ -13446,6 +13519,7 @@ function switchACTab(tab) {
     btnEl.style.color = t === tab ? '#1D9E75' : '#888';
     btnEl.style.fontWeight = t === tab ? '500' : '400';
   });
+  if (tab === 'resume') acUpReset();
 }
 
 // ─── BULK PARSE ──────────────────────────────────────────────────────────────
@@ -14850,6 +14924,7 @@ async function saveCDBResume() {
 async function parseACResume(input) {
   if (!input.files || !input.files[0]) return;
   var file = input.files[0];
+  window._acResumeFile = file;   // attached to the new candidate by addCandidateManual()
   var key = S.settings.deepseek_api_key;
   if (!key) { toast('KEY', 'Add DeepSeek API key in Settings'); toggleSettings(); return; }
   var stat = document.getElementById('ac-resume-status');
@@ -14888,7 +14963,9 @@ async function parseACResume(input) {
 }
 
 // ─── MULTI-FILE RESUME UPLOAD (pipeline modal tab 3) ─────────────────────────
+// Nov 2026: the tab now uses acUpAdd() (CV file attached). Kept for old callers.
 async function handleResumeUpload(input) {
+  if (input && input.files && input.files.length) { acUpAdd(input.files); input.value=''; return; }
   if (!input.files || !input.files.length) return;
   var files = Array.from(input.files);
   var key = S.settings.deepseek_api_key;
@@ -17794,7 +17871,14 @@ function talentRow(c) {
 }
 // ── Upload CVs (Oct 2026): pick one or many CV files -> each is read by AI, saved as a
 // candidate (Central Database or a job) with the CV attached. Server: modules/cv_upload.py
-var _tcUp = {q:[], busy:false};
+var _tcUp = {q:[], busy:false, px:'tcup'};
+// The same uploader serves Talent > Upload CVs (px 'tcup', job picked in a menu)
+// and the pipeline's Add candidate > Upload Resume tab (px 'acup', the open job).
+function _upEl(id){ return document.getElementById(_tcUp.px+'-'+id); }
+function _upMid(){
+  if(_tcUp.px==='acup') return String((S.activeMandate&&S.activeMandate.id)||0);
+  var sel=document.getElementById('tcup-m'); return sel?sel.value:'0';
+}
 function talentUploadCVs(){
   var ms=(S.mandates||[]).filter(function(m){ return (m.status||'active')==='active'; });
   var bg=_talentModal('modal-tcup','Upload CVs',
@@ -17807,63 +17891,79 @@ function talentUploadCVs(){
     +'<p style="font-size:12px;color:#667085;margin:10px 0 0;line-height:1.5">Each CV is read by AI (name, contact, company, experience, CTC, skills) and saved with the CV file on the profile. Someone already in your database (same e-mail or phone) is not added twice. '
     +'To collect CVs for a job from LinkedIn / WhatsApp posts, open the job and use <b>&#128279; Job link</b>.</p>');
   bg.querySelector('.modal').style.maxWidth='620px';
-  var dz=document.getElementById('tcup-drop');
+  _upDrop(document.getElementById('tcup-drop'), _tcUpAdd);
+  _tcUp={q:[], busy:false, px:'tcup'};
+}
+function _upDrop(dz, add){
+  if(!dz || dz._wired) return; dz._wired=true;
   ['dragenter','dragover'].forEach(function(t){ dz.addEventListener(t,function(e){ e.preventDefault(); dz.classList.add('on'); }); });
   ['dragleave','drop'].forEach(function(t){ dz.addEventListener(t,function(e){ e.preventDefault(); dz.classList.remove('on'); }); });
-  dz.addEventListener('drop',function(e){ if(e.dataTransfer&&e.dataTransfer.files) _tcUpAdd(e.dataTransfer.files); });
-  _tcUp={q:[], busy:false};
+  dz.addEventListener('drop',function(e){ if(e.dataTransfer&&e.dataTransfer.files) add(e.dataTransfer.files); });
 }
+// Pipeline > + Add candidate > Upload Resume: many CVs at once, each added to
+// the open job at Screening with its CV file attached (PDF and Word alike).
+function acUpAdd(files){
+  if(_tcUp.px!=='acup'){ if(_tcUp.busy){ toast('ERR','Wait for the other upload to finish'); return; } _tcUp={q:[], busy:false, px:'acup'}; }
+  _tcUpAdd(files);
+}
+function acUpReset(){ if(!_tcUp.busy) _tcUp={q:[], busy:false, px:'acup'}; var l=document.getElementById('acup-list'); if(l&&!_tcUp.busy) l.innerHTML=''; _upDrop(document.getElementById('acup-drop'), acUpAdd); }
 function _tcUpAdd(files){
   [].slice.call(files||[]).forEach(function(f){
     var ok=/\.(pdf|docx?)$/i.test(f.name);
-    _tcUp.q.push({file:f, st:ok?'wait':'bad', msg:ok?'Waiting\u2026':'Not a PDF or Word file'});
+    _tcUp.q.push({file:f, st:ok?'wait':'bad', msg:ok?'Waiting…':'Not a PDF or Word file'});
   });
   _tcUpPaint(); _tcUpRun();
 }
 function _tcUpPaint(){
-  var box=document.getElementById('tcup-list'); if(!box) return;
+  var box=_upEl('list'); if(!box) return; var px=_tcUp.px;
   box.innerHTML=_tcUp.q.map(function(it,i){
     var ic={wait:'&#9203;',run:'&#9203;',ok:'&#9989;',dup:'&#128101;',need:'&#9998;&#65039;',bad:'&#9888;&#65039;'}[it.st]||'';
     var h='<div class="tcup-row"><div class="tcup-l">'+ic+' <b>'+esc(it.file.name)+'</b><div class="tcup-msg">'+(it.html||esc(it.msg||''))+'</div></div>';
     if(it.st==='ok') h+='<a href="#" onclick="event.preventDefault();openCandidateInNewTab('+it.id+','+it.mid+')">Open &#8599;</a>';
     if(it.st==='dup') h+='<span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end"><a href="#" onclick="event.preventDefault();openCandidateInNewTab('+it.dup.id+','+(it.dup.mandate_id||'null')+')">Open &#8599;</a>'
       +'<button class="w1-btn" style="padding:3px 9px;font-size:12px" onclick="_tcUpReplace('+i+')">Use this CV for them</button></span>';
-    if(it.st==='need') h+='<span class="tcup-need"><input class="inp" id="tcup-n'+i+'" placeholder="Name" value="'+esc(it.guess&&it.guess.name||'')+'">'
-      +'<input class="inp" id="tcup-c'+i+'" placeholder="Company" value="'+esc(it.guess&&it.guess.company||'')+'"><button class="w1-btn pri" style="padding:3px 10px;font-size:12px" onclick="_tcUpRetry('+i+')">Save</button></span>';
+    if(it.st==='need') h+='<span class="tcup-need"><input class="inp" id="'+px+'-n'+i+'" placeholder="Name" value="'+esc(it.guess&&it.guess.name||'')+'">'
+      +'<input class="inp" id="'+px+'-c'+i+'" placeholder="Company" value="'+esc(it.guess&&it.guess.company||'')+'"><button class="w1-btn pri" style="padding:3px 10px;font-size:12px" onclick="_tcUpRetry('+i+')">Save</button></span>';
     return h+'</div>';
   }).join('');
 }
 async function _tcUpOne(it, extra){
   var fd=new FormData(); fd.append('cv', it.file);
-  var sel=document.getElementById('tcup-m'); fd.append('mandate_id', it.mid_req!=null?it.mid_req:(sel?sel.value:'0'));
+  fd.append('mandate_id', it.mid_req!=null?it.mid_req:_upMid());
   it.mid_req=fd.get('mandate_id');
   Object.keys(extra||{}).forEach(function(k){ fd.append(k, extra[k]); });
-  it.st='run'; it.msg='Reading the CV\u2026'; it.html=''; _tcUpPaint();
+  it.st='run'; it.msg='Reading the CV…'; it.html=''; _tcUpPaint();
   var r=await reqFile('/talent/upload-cv', fd);
   if(r && r.ok){ it.st='ok'; it.id=r.id; it.mid=r.mandate_id;
-    it.html='Added <b>'+esc(r.name)+'</b>'+(r.designation||r.company?' &middot; '+esc([r.designation,r.company].filter(Boolean).join(' · ')):'')+' to '+(r.central?'Central Database':'the job')+(r.note?'<br><span style="color:#b54708">'+esc(r.note)+'</span>':''); }
+    it.html='Added <b>'+esc(r.name)+'</b>'+(r.designation||r.company?' &middot; '+esc([r.designation,r.company].filter(Boolean).join(' · ')):'')+' to '+(r.central?'Central Database':'the job')+' with the CV attached'+(r.note?'<br><span style="color:#b54708">'+esc(r.note)+'</span>':''); }
   else if(r && r.duplicate){ it.st='dup'; it.dup=r.duplicate; it.html='<b>'+esc(r.duplicate.name||'')+'</b> is already in your database. Nothing was added.'; }
   else if(r && r.need){ it.st='need'; it.guess=r.guess||{}; it.msg=(r.error||'Name not found')+' Type the name to save it.'; }
   else { it.st='bad'; it.msg=(r&&r.error)||'Upload failed'; }
   _tcUpPaint();
+}
+function _tcUpAfter(n){
+  if(!n) return;
+  if(_tcUp.px==='acup'){ toast('OK', n+' candidate'+(n>1?'s':'')+' added with CV'); try{ if(S.activeMandate) renderPipeline(document.getElementById('content')); }catch(e){} return; }
+  _talentFacets=null; try{ _talentFillMenus(); talentFilterSearch(_talentLastF||readTalentFilters(), true); }catch(e){}
 }
 async function _tcUpRun(){
   if(_tcUp.busy) return; _tcUp.busy=true;
   var added=0;
   for(var i=0;i<_tcUp.q.length;i++){
     var it=_tcUp.q[i]; if(it.st!=='wait') continue;
-    if(!document.getElementById('tcup-list')) break;
+    if(!_upEl('list')) break;
     await _tcUpOne(it); if(it.st==='ok') added++;
   }
   _tcUp.busy=false;
-  if(added){ toast('OK', added+' CV'+(added>1?'s':'')+' added'); _talentFacets=null; try{ _talentFillMenus(); talentFilterSearch(_talentLastF||readTalentFilters(), true); }catch(e){} }
+  if(added && _tcUp.px!=='acup') toast('OK', added+' CV'+(added>1?'s':'')+' added');
+  _tcUpAfter(added);
 }
 async function _tcUpRetry(i){
   var it=_tcUp.q[i]; if(!it) return;
-  var n=(document.getElementById('tcup-n'+i)||{}).value||'', c=(document.getElementById('tcup-c'+i)||{}).value||'';
+  var n=(_upEl('n'+i)||{}).value||'', c=(_upEl('c'+i)||{}).value||'';
   if(!n.trim()){ toast('ERR','Type the name'); return; }
   await _tcUpOne(it, {name:n.trim(), company:c.trim()});
-  if(it.st==='ok'){ toast('OK','CV added'); try{ talentFilterSearch(_talentLastF||readTalentFilters(), true); }catch(e){} }
+  if(it.st==='ok'){ if(_tcUp.px==='acup') _tcUpAfter(1); else { toast('OK','CV added'); try{ talentFilterSearch(_talentLastF||readTalentFilters(), true); }catch(e){} } }
 }
 async function _tcUpReplace(i){
   var it=_tcUp.q[i]; if(!it||!it.dup) return;
@@ -27526,6 +27626,16 @@ button.tk-btn{cursor:pointer;font-family:inherit}
 .tk-sep{color:#d0d5dd}
 .tk-grow{flex:1}
 @media(max-width:820px){.tk-card{flex-direction:column}.tk-side{width:auto;border-left:0;padding-left:0;border-top:1px solid #f1f2f4;padding-top:12px;flex-direction:row;flex-wrap:wrap;justify-content:flex-start}.tk-btn{width:auto}.tk-rows{grid-template-columns:96px minmax(0,1fr);margin-left:0}.tk-facts{margin-left:0}}
+.cco-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.cco-grid label{font-size:12px;display:flex;flex-direction:column;gap:3px}
+.cco-row{display:flex;gap:6px;align-items:center;margin-top:6px}.cco-row .inp{flex:1;max-width:280px}
+.cco-who{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px}.cco-who label{display:flex;gap:5px;align-items:center;cursor:pointer}
+.cco-tag{font-size:10.5px;background:#FFF4E5;color:#B54708;border-radius:999px;padding:0 6px}
+.cco-req{border:1px solid #eceae4;border-radius:10px;padding:10px 12px;margin-top:8px}
+.cco-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}
+.cco-badge{font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px}
+.cco-slot{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-top:1px dashed #eceae4;font-size:13px}
+.cco-slot .t{font-weight:600}.cco-locked .t{color:#0F6E56}.cco-released .t,.cco-cancelled .t{color:#98a2b3}.cco-cancelled .t{text-decoration:line-through}
+@media(max-width:600px){.cco-grid{grid-template-columns:1fr}}
 .tcup-drop{display:flex;flex-direction:column;align-items:center;gap:3px;border:2px dashed #cbd5e1;border-radius:10px;padding:18px;margin-top:12px;cursor:pointer;font-size:13px;color:#334155;text-align:center}
 .tcup-drop span{font-size:11.5px;color:#667085}
 .tcup-drop.on,.tcup-drop:hover{border-color:#0f766e;background:#f0fdf9}
