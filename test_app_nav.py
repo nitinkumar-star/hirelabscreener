@@ -75,3 +75,19 @@ def test_script_serves_the_menu(app):
     data = json.loads(m.group(1).replace('<\\/', '</'))
     assert [x['title'] for x in data['items']][:3] == ['Home', 'Jobs', 'Tasks']
     assert '__MENU__' not in js and '</script' not in js.lower()
+
+
+def test_separate_pages_open_inside_the_app(app):
+    """Nov 2026: sidebar links to separate pages (Team Chat, Scheduler, Talent Pool …)
+    open inside the app (#page-view) instead of loading the whole site again."""
+    from modules.app_nav import parse_sidebar
+    page = index_html()
+    assert 'window.__hlShell = true' in page and 'id="page-view"' in page
+    assert "function hlOpenPage(" in page and "head === 'page'" in page
+    # every separate-page item in the sidebar is a plain path the shell picks up
+    paths = [x['href'] for x in parse_sidebar(page)['items'] if x['href'].startswith('/') and not x['href'].startswith('/?')]
+    assert {'/team-chat', '/schedule', '/talent-pool'} <= set(paths)
+    assert all(re.match(r'^/[a-z][a-z-]*$', p) for p in paths)
+    # inside the app's frame the page draws no second menu and hands app links back
+    js = app.test_client().get('/app-nav.js').get_data(as_text=True)
+    assert 'window.top.__hlShell' in js and 'shell.hlOpenPage' in js and 'shell.hlFromPage' in js
