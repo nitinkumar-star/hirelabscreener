@@ -425,5 +425,5 @@ def test_index_has_memory_hooks():
     for hook in ('<script src="/memory-ui.js"></script>', 'id="sb-memory" data-act="mem-nav"',
                  '<div id="memory-view"', "'memory-view'];", "'sb-memory'];", "['memory-view','memory']",
                  "'Recruiter Pitch','Notes'];", "if (tabPart === 'notes')", "MemUI.mountMandate(el, S.activeMandate.id)",
-                 "['notes','Notes']", 'id="cp-pane-notes"', "MemUI.mountCandidate(cid)", "MemUI.mountClient(clientId"):
+                 "['notes','Memory']", "t==='Notes' ? 'Memory'", 'id="cp-pane-notes"', "MemUI.mountCandidate(cid)", "MemUI.mountClient(clientId"):
         assert hook in html, hook

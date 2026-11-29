@@ -19,11 +19,11 @@ same notes Claude reads and writes. This wave needs Waves 1 and 2 live first.
   - columns: Entity, Scope, Title, Importance, Source, Updated;
   - clicking a row opens a side drawer with the full note, its history (who changed what and when, plus the before/after text), and Edit / Archive / Restore;
   - "+ New note" opens a form. For a job note, you pick the job from a list.
-- **Candidate → Notes:**
+- **Candidate → Memory tab:**
   - the candidate's notes and a quick-add box;
   - the 3 feedback fields from the record (read-only);
   - collapsed sections: "Job & client notes" and "Agency-wide, high importance".
-- **Job → Notes:**
+- **Job → Memory tab:**
   - the job's notes, the old client notes on the job, and a quick-add box;
   - notes on this job's candidates;
   - client and people notes.
@@ -71,8 +71,8 @@ Admin account:
 - [ ] Edit → change the text → Save. The drawer shows a new "Edited: text" history line, and "Show the text change" shows before and after.
 - [ ] Archive (confirm) → the Restore button appears. The note disappears from the list unless "Show archived" is on. Restore brings it back.
 - [ ] "+ New note" → scope Job → pick a job → Save. The note appears in the list.
-- [ ] Open a job → **Notes** tab. Quick-add a note and it appears at once. Client notes are shown below.
-- [ ] Open a candidate → **Notes** tab. Quick-add works, the feedback fields are shown, and "Job & client notes" expands.
+- [ ] Open a job → **Memory** tab. Quick-add a note and it appears at once. Client notes are shown below.
+- [ ] Open a candidate → **Memory** tab. Quick-add works, the feedback fields are shown, and "Job & client notes" expands.
 - [ ] Clients (CRM) → open a client → the "Memory notes" card is at the bottom of the left column, and quick-add works.
 - [ ] Open other pages (Home, Jobs, Tasks, Clients, Settings). The Memory page never stays on screen behind them.
 - [ ] Existing tabs (Pipeline, Candidate Profiles, Communications, Pitch …) work as before.

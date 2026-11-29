@@ -4028,7 +4028,7 @@ function renderTabs(){
   var subOf = function(t){ return t==='Pipeline'?'pipeline':t==='Matching Candidates'?'matching':t==='Job Breakdown'?'breakdown':t==='Candidate Profiles'?'profiles':t==='Recruiter Pitch'?'pitch':t==='Notes'?'notes':'setup'; };
   // The tab NAME is an internal key used for routing and state — never
   // translate it. Only what the user reads is swapped.
-  var labelOf = function(t){ return t==='Mandate Setup' ? (T('mandate','Mandate')+' Setup') : t; };
+  var labelOf = function(t){ return t==='Mandate Setup' ? (T('mandate','Mandate')+' Setup') : t==='Notes' ? 'Memory' : t; };   // 'Notes' key kept for routing (#.../notes)
   // Wave 1: a dot on tabs that already have content, a count on Pipeline.
   var extra = function(t){
     if(!m) return '';
@@ -4077,7 +4077,7 @@ async function renderContent(){
   else if(S.activeTab==='Recruiter Pitch')await renderRecruiterPitch(el);
   else if(S.activeTab==='Matching Candidates')await renderMatchingCandidates(el);
   else if(S.activeTab==='Job Breakdown')await renderJobBreakdown(el);
-  else if(S.activeTab==='Notes'){ if(window.MemUI) MemUI.mountMandate(el, S.activeMandate.id); else el.innerHTML='<div class="mem-empty" style="padding:24px">Notes could not load. Refresh the page.</div>'; }
+  else if(S.activeTab==='Notes'){ if(window.MemUI) MemUI.mountMandate(el, S.activeMandate.id); else el.innerHTML='<div class="mem-empty" style="padding:24px">Memory could not load. Refresh the page.</div>'; }
   writeHash();
 }
 
@@ -8276,7 +8276,7 @@ function renderProfileDetail(c){
 
   // Tab bar (all 8 kept)
   // AI Analysis tab removed and Resume tab folded into the "View CV" button (Oct 2026).
-  var tabs=[['overview','Overview'],['jobs','Job Matching'],['pitch','Pitch'],['billing','Placement &amp; Billing'],['comms','Communications'],['notes','Notes'],['call','Call Analysis'],['agent','&#10024; AI Agent']];
+  var tabs=[['overview','Overview'],['jobs','Job Matching'],['pitch','Pitch'],['billing','Placement &amp; Billing'],['comms','Communications'],['notes','Memory'],['call','Call Analysis'],['agent','&#10024; AI Agent']];
   html+='<div class="cp-tabbar">'+tabs.map(function(t){return '<button class="cp-tab'+(t[0]==='overview'?' active':'')+'" id="cp-tab-'+t[0]+'" data-cptab="'+t[0]+'" onclick="cpTab(\''+t[0]+'\')">'+t[1]+'</button>';}).join('')+'</div>';
 
   // Overview
