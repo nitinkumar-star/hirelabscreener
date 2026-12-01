@@ -6371,6 +6371,7 @@ async function renderEmailBox(){
     +'<nav class="gm-nav" aria-label="Mail folders"><button class="gm-compose" onclick="openCompose()" title="Compose (c)">'+_gmIco('pen')+'<span>Compose</span></button>'
     +'<div class="eb2-chips gm-folders" id="eb2-chips">'+tab('Inbox','Inbox','inbox',c.unread)+tab('Starred','Starred','star')+tab('Unread','Unread','mail')+tab('Sent','Sent','send')+tab('Drafts','Drafts','draft',c.drafts)
       +tab('Candidates','Candidates','user')+tab('','All mail','all')+tab('Archived','Archived','archive')+tab('Trash','Trash','trash')+'</div>'
+    +'<div id="eb2-labels"></div>'
     +(_ebIsRec()?'':'<div class="gm-navh">Tools</div><div class="gm-folders">'
       +'<button class="w1-chip gm-f" onclick="window._emailFolder=\'__campaigns\';renderEmailBox()">'+_gmIco('megaphone')+'<span class="gm-fl">Campaigns</span></button>'
       +'<button class="w1-chip gm-f" onclick="window._emailFolder=\'__agent\';renderEmailBox()">'+_gmIco('bot')+'<span class="gm-fl">Email Agent</span></button></div>')
@@ -6382,10 +6383,25 @@ async function renderEmailBox(){
       :'<div class="eb2-read" id="eb2-read" aria-live="polite"></div>')
     +'</div></div></div>';
   loadMailSyncStrips();
+  _ebLabels();
   _ebAutoSync();
   await ebLoadList(false);
   if(window._eb.openId && _ebSplit()) openEmail(window._eb.openId, true);
 }
+// Gmail labels (filled by the Gmail mirror, modules/mail_mirror.py). A label opens every
+// mail that carries it, wherever it sits, like Gmail. Unread count shown like Gmail.
+async function _ebLabels(){
+  var host=document.getElementById('eb2-labels'); if(!host) return;
+  var r; try{ r=await req('GET','/emailbox/labels'+_ebBoxQ('?')); }catch(e){ return; }
+  var L=(r&&r.labels)||[]; window._eb.labels=L;
+  host=document.getElementById('eb2-labels'); if(!host) return;
+  if(!L.length){ host.innerHTML=''; return; }
+  var f=window._emailFolder||'';
+  host.innerHTML='<div class="gm-navh">Labels</div><div class="gm-folders">'+L.map(function(l,i){ var on=f==='label:'+l.name;
+    return '<button class="w1-chip gm-f'+(on?' on':'')+'" aria-current="'+(on?'page':'false')+'" title="'+esc(l.name)+' · '+l.total+' mails" onclick="ebLabel('+i+')">'
+      +_gmIco('tag')+'<span class="gm-fl">'+esc(l.name)+'</span>'+(l.unread?' <span class="eb2-n">'+l.unread+'</span>':'')+'</button>'; }).join('')+'</div>';
+}
+function ebLabel(i){ var l=(window._eb.labels||[])[i]; if(l) ebFolder('label:'+l.name); }
 function ebFolder(id){ window._emailFolder=id; window._eb.sel={}; window._eb.openId=null; window._eb.q=''; window._eb.pg=0; renderEmailBox(); }
 // Gmail's top bar: search in the middle, mailbox / sync / settings on the right.
 function _gmTopbar(){
