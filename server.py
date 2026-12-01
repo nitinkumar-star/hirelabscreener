@@ -16560,6 +16560,11 @@ def _sync_mailbox_impl(oid, box_uid=0):
     for r in conn.execute("SELECT id,email FROM candidates WHERE owner_id=? AND COALESCE(email,'')!=''", (oid,)).fetchall():
         email_to_cid[(r['email'] or '').strip().lower()] = r['id']
     folders = [('INBOX', 'Inbox'), ('"' + _find_sent_folder(M) + '"', 'Sent')]
+    try:
+        from modules.mail_mirror import is_gmail as _is_gm
+        _gm = _is_gm(M)
+    except Exception:
+        _gm = False
     added = 0
     try:   # full mail downloads per run (the rest next run); mail_sync_batch, default 150
         _budget = [max(20, min(int(get_setting('mail_sync_batch', '150') or 150), 1000))]
@@ -16611,9 +16616,13 @@ def _sync_mailbox_impl(oid, box_uid=0):
                             _SYNC_MORE[(oid, box_uid)] = True
                             break         # rest comes in the next cycle
                         _budget[0] -= 1
-                        typ, md = M.fetch(num, '(RFC822)')
+                        typ, md = M.fetch(num, '(X-GM-THRID RFC822)' if _gm else '(RFC822)')
                         if typ != 'OK' or not md or not md[0]: continue
                         msg = emaillib.message_from_bytes(md[0][1])
+                        _gthr = ''
+                        if _gm:
+                            _mt = re.search(rb'X-GM-THRID (\d+)', md[0][0] or b'')
+                            _gthr = _mt.group(1).decode() if _mt else ''
                         mid = (msg.get('Message-ID') or '').strip() or (fname + ':' + num.decode())
                         nm, addr = email.utils.parseaddr(_email_decode(msg.get('From')))
                         _tnm, taddr = email.utils.parseaddr(_email_decode(msg.get('To')))
@@ -16628,7 +16637,7 @@ def _sync_mailbox_impl(oid, box_uid=0):
                         snip = re.sub(r'\s+', ' ', text)[:220]
                         cid = email_to_cid.get((addr or '').lower()) or email_to_cid.get((taddr or '').lower())
                         other = addr if fname == 'Inbox' else (taddr or addr)
-                        tid = _resolve_thread_id(conn, oid, irt, refs, subject) or _conv_thread_id(user, other, subject)
+                        tid = ('gm-' + _gthr) if _gthr else (_resolve_thread_id(conn, oid, irt, refs, subject) or _conv_thread_id(user, other, subject))
                         ex = conn.execute('SELECT id FROM emails WHERE owner_id=? AND msg_id=? AND COALESCE(user_id,0)=?',
                                           (oid, mid, box_uid)).fetchone()
                         if ex:
@@ -16676,6 +16685,13 @@ def _sync_mailbox_impl(oid, box_uid=0):
             mirror_gmail_trash(M, conn, oid, box_uid, since)
         except Exception as _te:
             print('[email-sync] trash mirror:', _te)
+        # Whole-mailbox Gmail -> ATS state (read, stars, archived, deleted, Gmail
+        # threads), at most every mail_mirror_minutes (modules/mail_mirror.py).
+        try:
+            from modules.mail_mirror import run_if_due
+            run_if_due(M, conn, oid, box_uid)
+        except Exception as _me:
+            print('[email-sync] state mirror:', _me)
     finally:
         conn.close()
         try: M.logout()
@@ -17699,9 +17715,13 @@ def emailbox_rethread():
     with mail_sender(uid):
         user = (get_setting('smtp_email', '') or '').lower()
     conn = get_db(); where, params = _box_where()
-    rows = conn.execute("SELECT id,folder,from_addr,to_addr,subject FROM emails WHERE " + where, params).fetchall()
+    rows = conn.execute("SELECT id,folder,from_addr,to_addr,subject,gm_thrid FROM emails WHERE " + where, params).fetchall()
     n = 0
     for r in rows:
+        if r['gm_thrid']:          # Gmail's own conversation (modules/mail_mirror.py) always wins
+            conn.execute("UPDATE emails SET thread_id=? WHERE id=?", ('gm-' + r['gm_thrid'], r['id']))
+            n += 1
+            continue
         other = r['from_addr'] if (r['folder'] == 'Inbox') else (r['to_addr'] or r['from_addr'])
         tid = _conv_thread_id(user, other, r['subject'])
         conn.execute("UPDATE emails SET thread_id=? WHERE id=?", (tid, r['id']))

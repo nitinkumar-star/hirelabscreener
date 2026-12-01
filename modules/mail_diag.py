@@ -269,6 +269,22 @@ def verdicts(r):
         out.append(('warn', 'Threads: %d Gmail conversations are split into several ATS threads and %d ATS threads mix '
                             'several Gmail conversations (out of %d compared).' % (
                                 t['gmail_conversations_split'], t['ats_threads_mixing'], t['matched_conversations'])))
+    mi = (r.get('mirror') or {})
+    ms = mi.get('summary') or {}
+    if ms.get('skipped'):
+        out.append(('warn', 'Gmail mirror skipped: %s' % ms['skipped']))
+    elif ms:
+        when = datetime.datetime.fromtimestamp(float(mi.get('at') or 0)).strftime('%d %b %H:%M') if mi.get('at') else '?'
+        out.append(('ok', 'Gmail mirror last ran %s: %d mails matched; marked read %d, unread %d, starred %d, unstarred %d, '
+                          'archived %d, back in Inbox %d, to Trash %d, threads fixed %d.' % (
+                              when, ms.get('mapped', 0), ms.get('read', 0), ms.get('unread', 0), ms.get('starred', 0),
+                              ms.get('unstarred', 0), ms.get('archived', 0), ms.get('unarchived', 0), ms.get('deleted', 0),
+                              ms.get('rethreaded', 0))))
+        if ms.get('delete_guard'):
+            out.insert(0, ('bad', 'The Gmail mirror found %d mails missing from Gmail, too many to be safe, so it deleted '
+                                  'none. Check that this mailbox is connected to the right Gmail account.' % ms['delete_guard']))
+    else:
+        out.append(('warn', 'The Gmail mirror has not run for this mailbox yet. It runs with the next sync.'))
     st = r.get('sync') or {}
     if st.get('last_error'):
         out.append(('bad', 'Last sync error: %s' % st['last_error']))
@@ -304,6 +320,14 @@ def ats_side(conn, oid, uid):
         'no_message_id': one(" AND (COALESCE(msg_id,'')='' OR msg_id LIKE 'Inbox:%' OR msg_id LIKE 'Sent:%')"),
         'folders': folders,
     }, [dict(r) for r in unread_rows]
+
+
+def _mirror_status(conn, oid, uid):
+    try:
+        from modules.mail_mirror import last_summary
+        return last_summary(conn, oid, uid)
+    except Exception:
+        return {}
 
 
 def _sync_status(conn, oid, uid):
@@ -348,7 +372,8 @@ def run(conn, M, oid, uid, now=None):
     for name in label_names[:60]:
         st = status(M, name)
         if st:
-            g['labels'].append({'name': name, 'messages': st['messages'], 'unseen': st['unseen']})
+            from modules.mail_mirror import mutf7_decode
+            g['labels'].append({'name': mutf7_decode(name), 'messages': st['messages'], 'unseen': st['unseen']})
     g['labels'].sort(key=lambda x: -x['messages'])
 
     inbox_rows, inbox_total, cut = scan(M, special['inbox'], SCAN_INBOX)
@@ -399,6 +424,7 @@ def run(conn, M, oid, uid, now=None):
                          'samples': {k: sample(v) for k, v in buckets.items() if v}},
         'threads': thread_check(ats_rows, inbox_rows + all_rows),
         'sync': _sync_status(conn, oid, uid),
+        'mirror': _mirror_status(conn, oid, uid),
         'limits_hit': limits,
         'seconds': round(time.time() - t0, 1),
     }
