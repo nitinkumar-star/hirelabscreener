@@ -253,10 +253,16 @@ def verdicts(r):
                             'MESSAGES (%d, in %d threads).' % (g['inbox_unread_conversations'], g['inbox']['unseen'],
                                                                ats_unread, r['ats']['inbox_unread_threads'])))
     cov = r['coverage']
+    left = r.get('backfill_left') or 0
+    if left:
+        out.append(('warn', 'History download: %d older Gmail mails are still on their way into the ATS (about %d '
+                            'minutes at 100 every 2 minutes). Missing-mail numbers below shrink as it runs.'
+                            % (left, max(2, -(-left // 100) * 2))))
     if cov.get('gmail_inbox_missing_in_ats'):
         out.append(('bad', '%d of the %d newest mails in Gmail\'s Inbox are not in the ATS at all (oldest missing: %s). '
-                           'The sync only reaches back %s.' % (cov['gmail_inbox_missing_in_ats'], cov['gmail_inbox_scanned'],
-                                                             cov.get('oldest_missing') or '?', cov.get('window') or '30 days')))
+                           '%s' % (cov['gmail_inbox_missing_in_ats'], cov['gmail_inbox_scanned'], cov.get('oldest_missing') or '?',
+                                   'The history download is bringing them in.' if left else
+                                   'The history download queues them at the next full Gmail mirror pass.')))
     if g.get('starred') and not r['ats']['starred']:
         out.append(('bad', 'Gmail has %d starred mails; the ATS has none (stars are not synced).' % g['starred']['messages']))
     if g.get('drafts') and g['drafts']['messages'] > r['ats']['drafts']:
@@ -320,6 +326,14 @@ def ats_side(conn, oid, uid):
         'no_message_id': one(" AND (COALESCE(msg_id,'')='' OR msg_id LIKE 'Inbox:%' OR msg_id LIKE 'Sent:%')"),
         'folders': folders,
     }, [dict(r) for r in unread_rows]
+
+
+def _backfill_left(conn, oid, uid):
+    try:
+        from modules.mail_mirror import queue_left
+        return queue_left(conn, oid, uid)
+    except Exception:
+        return 0
 
 
 def _mirror_status(conn, oid, uid):
@@ -425,6 +439,7 @@ def run(conn, M, oid, uid, now=None):
         'threads': thread_check(ats_rows, inbox_rows + all_rows),
         'sync': _sync_status(conn, oid, uid),
         'mirror': _mirror_status(conn, oid, uid),
+        'backfill_left': _backfill_left(conn, oid, uid),
         'limits_hit': limits,
         'seconds': round(time.time() - t0, 1),
     }

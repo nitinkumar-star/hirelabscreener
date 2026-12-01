@@ -16623,44 +16623,10 @@ def _sync_mailbox_impl(oid, box_uid=0):
                         if _gm:
                             _mt = re.search(rb'X-GM-THRID (\d+)', md[0][0] or b'')
                             _gthr = _mt.group(1).decode() if _mt else ''
-                        mid = (msg.get('Message-ID') or '').strip() or (fname + ':' + num.decode())
-                        nm, addr = email.utils.parseaddr(_email_decode(msg.get('From')))
-                        _tnm, taddr = email.utils.parseaddr(_email_decode(msg.get('To')))
-                        dt = msg.get('Date') or ''
-                        try: dts = email.utils.parsedate_to_datetime(dt).timestamp()
-                        except Exception: dts = 0
-                        subject = _email_decode(msg.get('Subject'))
-                        irt = (msg.get('In-Reply-To') or '').strip()
-                        refs = (msg.get('References') or '').strip()
-                        text, htmlbody = _email_bodies(msg)
-                        text = text[:20000]; htmlbody = (htmlbody or '')[:400000]
-                        snip = re.sub(r'\s+', ' ', text)[:220]
-                        cid = email_to_cid.get((addr or '').lower()) or email_to_cid.get((taddr or '').lower())
-                        other = addr if fname == 'Inbox' else (taddr or addr)
-                        tid = ('gm-' + _gthr) if _gthr else (_resolve_thread_id(conn, oid, irt, refs, subject) or _conv_thread_id(user, other, subject))
-                        ex = conn.execute('SELECT id FROM emails WHERE owner_id=? AND msg_id=? AND COALESCE(user_id,0)=?',
-                                          (oid, mid, box_uid)).fetchone()
-                        if ex:
-                            conn.execute("UPDATE emails SET body=?, body_html=?, snippet=?, in_reply_to=?, refs=?, "
-                                         "thread_id=CASE WHEN COALESCE(thread_id,'')='' THEN ? ELSE thread_id END, "
-                                         "candidate_id=COALESCE(candidate_id,?) WHERE id=?",
-                                         (text, htmlbody, snip, irt, refs, tid, cid, ex['id']))
-                        else:
-                            _icur = conn.execute('INSERT INTO emails (owner_id,msg_id,folder,from_addr,from_name,to_addr,subject,'
-                                'date_str,date_ts,snippet,body,body_html,in_reply_to,refs,thread_id,candidate_id,created_at,is_read,'
-                                'cc,user_id) '
-                                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                                (oid, mid, fname, addr, nm or addr, _email_decode(msg.get('To')), subject, dt, dts,
-                                 snip, text, htmlbody, irt, refs, tid, cid, ts(), 1 if fname == 'Sent' else 0,
-                                 _email_decode(msg.get('Cc') or ''), box_uid))
+                        _eid, _ins = _ingest_mail(conn, oid, box_uid, user, msg, fname, email_to_cid, _gthr,
+                                                  fallback_mid=fname + ':' + num.decode())
+                        if _ins:
                             added += 1
-                            # Capture real attachments once, on first insert.
-                            _save_incoming_attachments(msg, conn, oid, _icur.lastrowid)
-                            if cid and fname == 'Inbox':
-                                conn.execute('INSERT OR IGNORE INTO email_messages (company_id,candidate_id,direction,'
-                                    'from_addr,to_addr,subject,body,message_id,in_reply_to,sent_at,created_at) '
-                                    'VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                                    (oid, cid, 'received', addr, user, subject, text, mid, irt, ts(), ts()))
                         # Release the write lock every few messages so toggles /
                         # refresh don't block for the whole (slow) IMAP fetch loop.
                         # Commit straight away: the write lock is never held while
@@ -16688,8 +16654,10 @@ def _sync_mailbox_impl(oid, box_uid=0):
         # Whole-mailbox Gmail -> ATS state (read, stars, archived, deleted, Gmail
         # threads), at most every mail_mirror_minutes (modules/mail_mirror.py).
         try:
-            from modules.mail_mirror import run_if_due
+            from modules.mail_mirror import run_if_due, run_backfill
             run_if_due(M, conn, oid, box_uid)
+            # then the next few old mails of the history download (newest first)
+            run_backfill(M, conn, oid, box_uid, user)
         except Exception as _me:
             print('[email-sync] state mirror:', _me)
     finally:
@@ -16697,6 +16665,57 @@ def _sync_mailbox_impl(oid, box_uid=0):
         try: M.logout()
         except Exception: pass
     return added, None
+
+
+def _ingest_mail(conn, oid, box_uid, user, msg, fname, email_to_cid, gthr='', fallback_mid='', backfill=False):
+    """Store ONE synced mail (or refresh its body if it is already here). Used by the
+    normal sync and by the history download (modules/mail_mirror.py).
+    backfill=True: an OLD mail from the history download. It is marked backfilled=1
+    so reply / bounce detection (campaigns) never mistakes it for something new,
+    and it is not written to email_messages (the Email Agent's "received" log).
+    Returns (email id, inserted?). The caller commits."""
+    import email.utils
+    mid = (msg.get('Message-ID') or '').strip() or fallback_mid
+    nm, addr = email.utils.parseaddr(_email_decode(msg.get('From')))
+    _tnm, taddr = email.utils.parseaddr(_email_decode(msg.get('To')))
+    dt = msg.get('Date') or ''
+    try: dts = email.utils.parsedate_to_datetime(dt).timestamp()
+    except Exception: dts = 0
+    subject = _email_decode(msg.get('Subject'))
+    irt = (msg.get('In-Reply-To') or '').strip()
+    refs = (msg.get('References') or '').strip()
+    text, htmlbody = _email_bodies(msg)
+    text = text[:20000]; htmlbody = (htmlbody or '')[:400000]
+    snip = re.sub(r'\s+', ' ', text)[:220]
+    cid = email_to_cid.get((addr or '').lower()) or email_to_cid.get((taddr or '').lower())
+    other = addr if fname == 'Inbox' else (taddr or addr)
+    tid = ('gm-' + gthr) if gthr else (_resolve_thread_id(conn, oid, irt, refs, subject) or _conv_thread_id(user, other, subject))
+    ex = conn.execute('SELECT id FROM emails WHERE owner_id=? AND msg_id=? AND COALESCE(user_id,0)=?',
+                      (oid, mid, box_uid)).fetchone()
+    if ex:
+        conn.execute("UPDATE emails SET body=?, body_html=?, snippet=?, in_reply_to=?, refs=?, "
+                     "thread_id=CASE WHEN COALESCE(thread_id,'')='' THEN ? ELSE thread_id END, "
+                     "candidate_id=COALESCE(candidate_id,?) WHERE id=?",
+                     (text, htmlbody, snip, irt, refs, tid, cid, ex['id']))
+        return ex['id'], False
+    _icur = conn.execute('INSERT INTO emails (owner_id,msg_id,folder,from_addr,from_name,to_addr,subject,'
+        'date_str,date_ts,snippet,body,body_html,in_reply_to,refs,thread_id,candidate_id,created_at,is_read,'
+        'cc,user_id) '
+        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        (oid, mid, fname, addr, nm or addr, _email_decode(msg.get('To')), subject, dt, dts,
+         snip, text, htmlbody, irt, refs, tid, cid, ts(), 1 if fname == 'Sent' else 0,
+         _email_decode(msg.get('Cc') or ''), box_uid))
+    eid = _icur.lastrowid
+    if backfill:
+        conn.execute('UPDATE emails SET backfilled=1 WHERE id=?', (eid,))
+    # Capture real attachments once, on first insert.
+    _save_incoming_attachments(msg, conn, oid, eid)
+    if cid and fname == 'Inbox' and not backfill:
+        conn.execute('INSERT OR IGNORE INTO email_messages (company_id,candidate_id,direction,'
+            'from_addr,to_addr,subject,body,message_id,in_reply_to,sent_at,created_at) '
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+            (oid, cid, 'received', addr, user, subject, text, mid, irt, ts(), ts()))
+    return eid, True
 
 
 def _parse_seen_flags(lines):
@@ -16982,16 +17001,29 @@ def _eb_like_any(col, words):
 
 
 def _eb_category_sql(cat):
+    """Gmail's own category when the mirror has read it (emails.gm_cat, modules/mail_mirror.py),
+    so a mail lands in the same tab as in Gmail; the sender-based guess only for mail
+    the mirror has not seen (other mail servers, or before the first pass).
+    Social and Forums show under Primary, as in a Gmail with only these three tabs."""
     frm = "LOWER(COALESCE(e.from_addr,''))"
     upd = _eb_like_any(frm, _EB_UPDATES)
     promo = '(' + _eb_like_any(frm, _EB_PROMOS) + " OR LOWER(COALESCE(e.body,'')) LIKE '%unsubscribe%')"
+    gm, guess = "COALESCE(e.gm_cat,'')!=''", "COALESCE(e.gm_cat,'')=''"
     if cat == 'updates':
-        return ' AND ' + upd
+        return " AND ((%s AND e.gm_cat='updates') OR (%s AND %s))" % (gm, guess, upd)
     if cat == 'promotions':
-        return ' AND NOT ' + upd + ' AND ' + promo
+        return " AND ((%s AND e.gm_cat='promotions') OR (%s AND NOT %s AND %s))" % (gm, guess, upd, promo)
     if cat == 'primary':
-        return ' AND NOT ' + upd + ' AND NOT ' + promo
+        return (" AND ((%s AND e.gm_cat IN ('primary','social','forums')) OR (%s AND NOT %s AND NOT %s))"
+                % (gm, guess, upd, promo))
     return ''
+
+
+def _eb_label_sql(name):
+    """Mail carrying a Gmail label (emails.gm_labels is a JSON list, written with json.dumps)."""
+    pat = json.dumps(str(name or ''))
+    pat = pat.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+    return " AND COALESCE(e.gm_labels,'') LIKE ? ESCAPE '\\'", ['%' + pat + '%']
 
 
 def _eb_search_sql(q):
@@ -17018,6 +17050,32 @@ def _eb_counts(conn, where, params):
             'drafts': one(" AND e.folder='Drafts'"),
             'trash': conn.execute('SELECT COUNT(*) n FROM emails e WHERE ' + where +
                                   " AND COALESCE(e.is_deleted,0)=1", params).fetchone()['n']}
+
+
+@app.route('/api/emailbox/labels', methods=['GET'])
+@login_required
+def emailbox_labels():
+    """This mailbox's Gmail labels with how many mails (and unread) carry each,
+    from what the mirror stored (emails.gm_labels). Sorted by name, like Gmail."""
+    conn = get_db()
+    try:
+        where, params = _box_where('e')
+        tot, unread = {}, {}
+        for r in conn.execute("SELECT e.gm_labels, e.is_read FROM emails e WHERE " + where +
+                              " AND COALESCE(e.is_deleted,0)=0 AND COALESCE(e.gm_labels,'') NOT IN ('', '[]')", params):
+            try:
+                names = json.loads(r['gm_labels'])
+            except Exception:
+                continue
+            for n in names if isinstance(names, list) else []:
+                n = str(n)
+                tot[n] = tot.get(n, 0) + 1
+                if not r['is_read']:
+                    unread[n] = unread.get(n, 0) + 1
+        out = [{'name': n, 'total': tot[n], 'unread': unread.get(n, 0)} for n in sorted(tot, key=lambda x: x.lower())]
+        return jsonify({'ok': True, 'labels': out})
+    finally:
+        conn.close()
 
 
 @app.route('/api/emailbox/list', methods=['GET'])
@@ -17054,6 +17112,9 @@ def emailbox_list():
         q += ' AND COALESCE(e.is_deleted,0)=0'
         if scope == 'anywhere':
             pass
+        elif folder.startswith('label:'):               # a Gmail label: every mail carrying it, like Gmail
+            lf, lp = _eb_label_sql(folder[6:])
+            q += lf; p += lp
         elif folder == 'Archived':
             q += ' AND COALESCE(e.is_archived,0)=1'
         elif folder == 'Starred':
@@ -20563,6 +20624,8 @@ def _camp_scan_inbox(oid):
     inbound = conn.execute(
         "SELECT msg_id, from_addr, subject, body, thread_id FROM emails "
         "WHERE owner_id=? AND COALESCE(folder,'')!='Sent' AND COALESCE(folder,'')!='Drafts' "
+        # old mail from the history download is not a new reply or bounce
+        "AND COALESCE(backfilled,0)=0 "
         "ORDER BY id DESC LIMIT 400", (oid,)).fetchall()
     conn.close()
 

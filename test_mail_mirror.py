@@ -52,14 +52,34 @@ class Gm:
         assert cmd not in self.WRITE, 'write sent to Gmail: ' + cmd
         ms = self.f[self.cur]
         if cmd == 'SEARCH':
+            if 'X-GM-RAW' in args:                    # Gmail category search
+                c = args[-1].strip('"').split(':')[1]
+                return 'OK', [' '.join(str(m['uid']) for m in ms if m.get('cat') == c).encode()]
             return 'OK', [' '.join(str(m['uid']) for m in ms).encode()]
         if cmd == 'FETCH':
             want = {int(x) for x in args[0].split(',')}
             what = args[1]
-            assert 'BODY[' not in what.replace('BODY.PEEK[', '')
+            assert 'BODY[' not in what.replace('BODY.PEEK[', ''), 'must use BODY.PEEK'
+            assert 'RFC822)' not in what and 'RFC822 ' not in what, 'RFC822 can mark mail read; use BODY.PEEK[]'
             out = []
             for m in ms:
                 if m['uid'] not in want:
+                    continue
+                if 'RFC822.SIZE' in what:
+                    out.append(('%d (UID %d RFC822.SIZE %d)' % (m['uid'], m['uid'], m.get('size', 2000))).encode())
+                    continue
+                if 'BODY.PEEK[]' in what or 'BODY.PEEK[HEADER]' in what:
+                    if m.get('broken'):
+                        return 'NO', [b'fetch failed']
+                    labs = ' '.join('"%s"' % l.replace('\\', '\\\\') for l in m.get('labels', []))
+                    fl = ' '.join(x for x in ('\\Seen' if m.get('seen') else '', '\\Flagged' if m.get('flag') else '') if x)
+                    raw = ('From: %s\r\nTo: me@hirelab.test\r\nSubject: %s\r\nDate: Mon, 06 Jan 2026 10:00:00 +0530\r\n'
+                           'Message-ID: %s\r\n\r\n' % (m.get('frm', 'Client <client@x.com>'), m.get('subject', 'Old mail'), m['mid'])).encode()
+                    if 'BODY.PEEK[]' in what:
+                        raw += b'Full body text'
+                    out.append((('%d (UID %d X-GM-THRID %s X-GM-LABELS (%s) FLAGS (%s) BODY[] {%d}' % (
+                        m['uid'], m['uid'], m.get('thr', '1'), labs, fl, len(raw))).encode(), raw))
+                    out.append(b')')
                     continue
                 if 'MESSAGE-ID' in what:
                     out.append((('%d (UID %d BODY[HEADER.FIELDS (MESSAGE-ID)] {40}' % (m['uid'], m['uid'])).encode(),
@@ -115,11 +135,11 @@ def get(srv, eid):
     return r
 
 
-def mirror(srv, box, uid=0, now=None):
+def mirror(srv, box, uid=0, now=None, oid=None):
     from modules.mail_mirror import mirror as run
     conn = srv.get_db()
     try:
-        return run(box, conn, CO, uid, now=now or NOW)
+        return run(box, conn, oid or CO, uid, now=now or NOW)
     finally:
         conn.close()
 
@@ -328,8 +348,18 @@ class FullGmail:
         if cmd == 'SEARCH':
             return 'OK', [' '.join(str(m['uid']) for m in ms).encode()]
         want, what, out = {int(x) for x in args[0].split(',')}, args[1], []
+        assert 'BODY[' not in what.replace('BODY.PEEK[', '')
         for m in ms:
             if m['uid'] not in want:
+                continue
+            if 'RFC822.SIZE' in what:
+                out.append(('%d (UID %d RFC822.SIZE 500)' % (m['uid'], m['uid'])).encode())
+                continue
+            if 'BODY.PEEK[]' in what:
+                raw = self._raw(m)
+                labs = ' '.join('"%s"' % l.replace('\\', '\\\\') for l in m['labels'])
+                out += [(('%d (UID %d X-GM-THRID %s X-GM-LABELS (%s) FLAGS (%s) BODY[] {%d}' % (
+                    m['uid'], m['uid'], m['thr'], labs, '\\Seen' if m['seen'] else '', len(raw))).encode(), raw), b')']
                 continue
             if 'MESSAGE-ID' in what:
                 out += [(('%d (UID %d BODY[HEADER.FIELDS (MESSAGE-ID)] {40}' % (m['uid'], m['uid'])).encode(),
@@ -356,7 +386,9 @@ def test_real_sync_uses_gmail_threads_and_mirrors_old_mail(srv, monkeypatch):
     new = {'uid': 2, 'mid': '<new@x>', 'thr': '4242', 'seen': False, 'labels': ['\\Inbox'], 'subject': 'Interview Schedule', 'date': recent}
     old = {'uid': 1, 'mid': '<old@x>', 'thr': '1111', 'seen': True, 'labels': ['\\Inbox'], 'subject': 'Old',
            'date': email.utils.formatdate(NOW - 60 * DAY, localtime=True)}
-    FullGmail.folders = {'INBOX': [new], '[Gmail]/All Mail': [old, new], '[Gmail]/Sent Mail': [], '[Gmail]/Trash': []}
+    history = {'uid': 3, 'mid': '<jan@x>', 'thr': '3333', 'seen': True, 'labels': ['Newsletter'], 'subject': 'January',
+               'date': email.utils.formatdate(NOW - 330 * DAY, localtime=True)}   # only in All Mail: archived, 11 months old
+    FullGmail.folders = {'INBOX': [new], '[Gmail]/All Mail': [old, new, history], '[Gmail]/Sent Mail': [], '[Gmail]/Trash': []}
     monkeypatch.setattr(imaplib, 'IMAP4_SSL', FullGmail)
     added, err = srv._sync_mailbox(CO2)
     assert err is None and added == 1
@@ -366,3 +398,135 @@ def test_real_sync_uses_gmail_threads_and_mirrors_old_mail(srv, monkeypatch):
     assert rows['<new@x>']['thread_id'] == 'gm-4242'                  # Gmail's conversation from the first sync
     assert rows['<old@x>']['is_read'] == 1                            # read in Gmail 60 days ago: now read here
     assert rows['<old@x>']['thread_id'] == 'gm-1111' and rows['<old@x>']['gm_uid'] == 1
+    h = rows['<jan@x>']                                               # the history download, in the same sync
+    assert h['backfilled'] == 1 and h['is_archived'] == 1 and h['is_read'] == 1 and h['thread_id'] == 'gm-3333'
+    assert json.loads(h['gm_labels']) == ['Newsletter'] and h['body'] == 'Hello'
+
+
+
+# ── PR B: categories, history download, labels ────────────────────────────
+CO3, U3 = 9901, 99011
+
+
+@pytest.fixture(scope='module')
+def pb(srv):
+    conn = srv.get_db(); now = srv.ts()
+    conn.execute("INSERT OR REPLACE INTO companies (id, name, status, created_at) VALUES (?,?,?,?)", (CO3, 'PB Co', 'active', now))
+    conn.execute("INSERT OR REPLACE INTO users (id, username, password_hash, display_name, role, status, company_id, "
+                 "is_company_admin, created_at) VALUES (?,?,?,?,?,?,?,?,?)", (U3, 'pb_admin', 'x', 'pb', 'user', 'approved', CO3, 1, now))
+    conn.execute("INSERT OR REPLACE INTO mandates (id, role, client, status, owner_id, created_at) VALUES (?,?,?,?,?,?)",
+                 (99031, 'Role', 'Client', 'active', CO3, now))
+    conn.execute("INSERT OR REPLACE INTO candidates (id, owner_id, mandate_id, name, email, created_at) VALUES (?,?,?,?,?,?)",
+                 (99021, CO3, 99031, 'Cand', 'cand@x.com', now))
+    conn.commit(); conn.close()
+
+    def m(eid, mid, **kw):
+        conn = srv.get_db()
+        row = dict(id=eid, owner_id=CO3, msg_id=mid, folder='Inbox', from_addr=kw.pop('frm', 'a@x.com'), subject='S',
+                   date_ts=NOW - 5 * DAY, is_read=0, thread_id='t', user_id=0, is_deleted=0, is_archived=0, is_starred=0,
+                   created_at=now, body='b')
+        row.update(kw)
+        conn.execute(f"INSERT OR REPLACE INTO emails ({','.join(row)}) VALUES ({','.join('?' * len(row))})", list(row.values()))
+        conn.commit(); conn.close()
+    m(501, '<p1@x>')                                   # Gmail: primary
+    m(502, '<u1@x>', frm='person@x.com')               # Gmail: updates, though the sender looks personal
+    m(503, '<pr1@x>')                                  # Gmail: promotions
+    m(504, '<s1@x>')                                   # Gmail: social -> Primary tab
+    m(505, '<guess@x>', frm='noreply@naukri.com', date_ts=NOW - 600, gm_cat='')   # 10 min old, not mirrored yet: sender guess
+    box = Gm([g(1, '<p1@x>', '1'), g(2, '<u1@x>', '2'), g(3, '<pr1@x>', '3', labels=['Newsletter']),
+              g(4, '<s1@x>', '4', labels=['&JxT+Dw-', 'A_B%']),
+              # history: not in the ATS yet
+              dict(g(10, '<old1@x>', '10', seen=True, inbox=False, labels=['Newsletter']), cat='promotions', subject='Old newsletter'),
+              dict(g(11, '<old2@x>', '11', seen=False, flag=True), frm='Cand <cand@x.com>', subject='Old reply from candidate'),
+              dict(g(12, '<old3@x>', '12', seen=True, inbox=False, labels=['\\Sent']), subject='Old sent'),
+              dict(g(13, '<big@x>', '13', seen=True), size=30 * 1024 * 1024, subject='Huge attachment'),
+              dict(g(14, '<draft@x>', '14', inbox=False, labels=['\\Draft'])),
+              dict(g(15, '<broken@x>', '15', seen=True), broken=True)])
+    for x, c in zip(box.f['[Gmail]/All Mail'], ('primary', 'updates', 'promotions', 'social')):
+        x['cat'] = c
+    s = mirror(srv, box, now=NOW, oid=CO3)
+    return box, s
+
+
+def q(srv, path):
+    c = srv.app.test_client()
+    with c.session_transaction() as ss:
+        ss['user_id'] = U3
+    return c.get(path).get_json()
+
+
+def test_tabs_follow_gmail_categories(srv, pb):
+    _box, s = pb
+    assert s['categories'] is True
+    ids = lambda cat: {e['id'] for e in q(srv, '/api/emailbox/list?folder=Inbox&category=' + cat)['emails']}
+    assert ids('primary') >= {501, 504} and 502 not in ids('primary')
+    assert 502 in ids('updates') and 503 in ids('promotions')
+    assert 505 in ids('updates')                       # not mirrored yet: the old sender guess still works
+
+
+def test_history_queue_skips_drafts(srv, pb):
+    from modules.mail_mirror import queue_left
+    _box, s = pb
+    conn = srv.get_db()
+    queued = [r[0] for r in conn.execute('SELECT gm_uid FROM mail_backfill_queue WHERE company_id=? ORDER BY gm_uid', (CO3,))]
+    conn.close()
+    assert queued == [10, 11, 12, 13, 15] and s['backfill_left'] == 5   # 14 is a Gmail draft
+
+
+def test_history_download(srv, pb, monkeypatch):
+    from modules import mail_mirror as mm
+    box, _s = pb
+    conn = srv.get_db()
+    r = mm.backfill(box, conn, CO3, 0, 'me@hirelab.test', batch=2)          # newest first: 15 (fails), 13
+    assert r['downloaded'] == 1 and r['headers_only'] == 1 and r['failed'] == 1 and r['left'] == 4
+    r = mm.backfill(box, conn, CO3, 0, 'me@hirelab.test', batch=10)
+    assert r['downloaded'] == 3 and r['failed'] == 1
+    mm.backfill(box, conn, CO3, 0, 'me@hirelab.test', batch=10)            # third try: the broken mail is dropped
+    assert mm.queue_left(conn, CO3, 0) == 0
+    rows = {x['msg_id']: dict(x) for x in conn.execute('SELECT * FROM emails WHERE owner_id=? AND backfilled=1', (CO3,))}
+    n_msgs = conn.execute("SELECT COUNT(*) FROM email_messages WHERE company_id=? AND candidate_id=99021", (CO3,)).fetchone()[0]
+    conn.close()
+    o1, o2, o3, big = rows['<old1@x>'], rows['<old2@x>'], rows['<old3@x>'], rows['<big@x>']
+    assert o1['folder'] == 'Inbox' and o1['is_archived'] == 1 and o1['is_read'] == 1 and json.loads(o1['gm_labels']) == ['Newsletter']
+    assert o1['thread_id'] == 'gm-10' and o1['gm_uid'] == 10
+    assert o2['is_archived'] == 0 and o2['is_read'] == 0 and o2['is_starred'] == 1 and o2['candidate_id'] == 99021
+    assert n_msgs == 0                                  # old mail is not fed to the Email Agent as "received"
+    assert o3['folder'] == 'Sent' and o3['is_read'] == 1
+    assert 'larger than 10 MB' in big['body'] and big['subject'] == 'Huge attachment'
+    assert '<broken@x>' not in rows and '<draft@x>' not in rows
+    # the next full pass sees them as mapped: nothing is queued again, nothing deleted
+    s2 = mirror(srv, box, now=NOW, oid=CO3)
+    assert s2['backfill_left'] == 1 and s2['deleted'] == 0          # only the broken one comes back for another try
+
+
+def test_campaign_scan_ignores_history(srv, pb, monkeypatch):
+    conn = srv.get_db()
+    conn.execute("INSERT INTO campaign_recipients (owner_id, campaign_id, candidate_id, email, status, thread_id) VALUES (?,?,?,?,?,?)",
+                 (CO3, 7, 99021, 'cand@x.com', 'sent', 'camp-thread'))
+    conn.commit(); conn.close()
+    events = []
+    monkeypatch.setattr(srv, '_camp_event', lambda *a, **k: events.append(a))
+    srv._camp_scan_inbox(CO3)
+    assert not any(a[4] == 'reply' for a in events)    # the old (backfilled) mail from cand@x.com is not a new reply
+    conn = srv.get_db()
+    conn.execute("INSERT INTO emails (owner_id, msg_id, folder, from_addr, subject, date_ts, is_read, thread_id, user_id, "
+                 "is_deleted, created_at, body) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                 (CO3, '<newreply@x>', 'Inbox', 'cand@x.com', 'Re: offer', NOW, 0, 't', 0, 0, srv.ts(), 'yes'))
+    conn.commit(); conn.close()
+    srv._camp_scan_inbox(CO3)
+    assert any(a[4] == 'reply' for a in events)        # a real new reply still counts
+
+
+def test_labels_sidebar_and_filter(srv, pb):
+    r = q(srv, '/api/emailbox/labels')
+    by = {l['name']: l for l in r['labels']}
+    assert by['Newsletter']['total'] >= 2 and '✔️' in by and 'A_B%' in by
+    assert [l['name'] for l in r['labels']] == sorted(by, key=lambda x: x.lower())
+    news = {e['id'] for e in q(srv, '/api/emailbox/list?folder=' + __import__('urllib.parse').parse.quote('label:Newsletter'))['emails']}
+    assert 503 in news and len(news) >= 2               # archived mail with the label is included, like Gmail
+    tick = q(srv, '/api/emailbox/list?folder=' + __import__('urllib.parse').parse.quote('label:✔️'))['emails']
+    assert [e['id'] for e in tick] == [504]
+    odd = q(srv, '/api/emailbox/list?folder=' + __import__('urllib.parse').parse.quote('label:A_B%'))['emails']
+    assert [e['id'] for e in odd] == [504]
+    none = q(srv, '/api/emailbox/list?folder=' + __import__('urllib.parse').parse.quote('label:AxB'))['emails']
+    assert none == []                                  # "_" and "%" in a label are not wildcards
