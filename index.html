@@ -6471,9 +6471,35 @@ function ebAdvSearch(){
     +'<div class="hint">You can also type these in the search box: <code>from:priya</code> <code>subject:"offer letter"</code> <code>-newsletter</code> <code>cv OR resume</code> <code>has:attachment</code> <code>filename:pdf</code> <code>is:unread</code> <code>after:2026/10/01</code> <code>newer_than:7d</code> <code>candidate:rahul</code></div>'
     +'<div style="display:flex;gap:8px;justify-content:flex-end"><button class="w1-btn" onclick="document.getElementById(\'eb2-adv\').remove()">Cancel</button><button class="w1-btn pri" onclick="ebAdvGo()">Search</button></div>';
   host.appendChild(d);
+  _ebAdvPlace();
   var q=document.getElementById('ebs-from'); if(q) q.focus();
   d.addEventListener('keydown',function(ev){ if(ev.key==='Enter'){ ev.preventDefault(); ebAdvGo(); } else if(ev.key==='Escape') d.remove(); });
 }
+// The panel used to hang from the search box's RIGHT edge with a fixed width, so in a
+// narrow window it ran off the left side. Now it is placed in window coordinates and
+// clamped: under the search box, as wide as it (max 560px), never outside the screen.
+function _ebAdvPlace(){
+  var d=document.getElementById('eb2-adv'), host=document.querySelector('.eb2-sbox'); if(!d||!host) return;
+  var hr=host.getBoundingClientRect(), vw=document.documentElement.clientWidth, pad=8;
+  var w=Math.min(Math.max(hr.width,320),560,vw-pad*2);
+  var left=Math.max(pad,Math.min(hr.left,vw-w-pad));
+  d.style.position='fixed'; d.style.width=w+'px'; d.style.left=left+'px'; d.style.right='auto'; d.style.top=(hr.bottom+6)+'px';
+  d.style.maxHeight=Math.max(200,window.innerHeight-hr.bottom-16)+'px'; d.style.overflowY='auto';
+}
+window.addEventListener('resize',function(){ if(document.getElementById('eb2-adv')) _ebAdvPlace(); });
+window.addEventListener('scroll',function(){ if(document.getElementById('eb2-adv')) _ebAdvPlace(); },true);
+// Esc closes the top-most Email Box menu or dialog first (Gmail behaviour). Before,
+// the shortcut handler ignored every key while a dialog was open, and nothing closed
+// the settings / select / right-click menus, so Esc did nothing there.
+document.addEventListener('keydown',function(e){
+  if(e.key!=='Escape') return;
+  var menu=document.querySelector('.gm-menu.open'), keys=document.getElementById('modal-gmkeys'), adv=document.getElementById('eb2-adv');
+  if(menu){ _gmMenuClose(); }
+  else if(keys){ keys.remove(); }
+  else if(adv){ adv.remove(); var si=document.getElementById('eb-search'); if(si) si.focus(); }
+  else return;
+  e.preventDefault(); e.stopImmediatePropagation();
+},true);
 function ebAdvGo(){
   var g=function(id){ var e=document.getElementById('ebs-'+id); return e?(e.type==='checkbox'?e.checked:e.value.trim()):''; };
   var qv=function(v){ return /\s/.test(v)?('"'+v.replace(/"/g,'')+'"'):v; };
@@ -27915,8 +27941,8 @@ a.w1-btn{text-decoration:none !important;color:var(--ink)}
   .gm-bar{padding:8px;gap:4px;flex-wrap:nowrap}
   .gm-bar .gm-search{min-width:0;height:44px}
   .gm-barr{margin-left:0}
-  .gm-nav{overflow-x:auto;scrollbar-width:none}
-  .gm-nav .gm-folders{flex:0 0 auto;overflow:visible}
+  .gm-nav{flex-wrap:wrap}
+  .gm-nav .gm-folders{flex:1 1 auto;overflow:visible}
   .gm-catn{padding:1px 6px}
   .gm-boxsel{max-width:120px}
   .eb2-achips{padding-left:58px;margin-top:-4px}
@@ -27927,6 +27953,9 @@ a.w1-btn{text-decoration:none !important;color:var(--ink)}
 }
 @keyframes gmspin{to{transform:rotate(360deg)}}
 .gm .eb2-wrap{margin:0;min-height:0}
+/* the floating Chat button (chat-dock.js) takes the bottom ~60px of the window;
+   this space lets the last rows and the Reply buttons scroll clear of it */
+.gm{padding-bottom:76px}
 .gm .eb2-wrap.gm-full .eb2-listcol{background:#fff;border-radius:16px;overflow:hidden;min-height:calc(100vh - 215px)}
 .gm .eb2-wrap.split{height:calc(100vh - 200px);gap:8px}
 .gm .eb2-wrap.split .eb2-listcol,.gm .eb2-pane{border:0;border-radius:16px}
@@ -27980,10 +28009,13 @@ a.w1-btn{text-decoration:none !important;color:var(--ink)}
 .gm .eb2-replybar{margin-top:18px}
 .gm .eb2-replybar .w1-btn{border-radius:18px;height:36px;padding:0 18px}
 @media (max-width: 900px){
-  .gm{flex-direction:column;padding:4px 8px 8px}
-  .gm-nav{position:static;flex:none;width:100%;flex-direction:row;align-items:center;gap:8px}
+  .gm{flex-direction:column;padding:4px 8px 76px}
+  .gm-nav{position:static;flex:none;width:100%;flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px}
   .gm-compose{height:44px;margin:0;padding:0 16px 0 12px;flex:0 0 auto}
-  .gm-folders{flex-direction:row !important;overflow-x:auto;gap:4px !important;padding:4px 0;flex:1;min-width:0}
+  /* every folder stays visible: chips wrap onto a second line instead of
+     scrolling sideways behind a hidden scrollbar (Archived, Trash, Campaigns
+     and Email Agent used to be off-screen) */
+  .gm-folders{flex-direction:row !important;flex-wrap:wrap !important;gap:6px !important;padding:4px 0;flex:1 1 300px;min-width:0}
   .gm-nav .w1-chip.gm-f{width:auto;flex:0 0 auto;border-radius:16px;padding:0 12px;gap:6px;border:1px solid #dadce0 !important}
   .gm-nav .w1-chip.gm-f svg{display:none}
   .gm .eb2-main{flex-wrap:wrap;height:auto;padding:10px 0;row-gap:2px}
