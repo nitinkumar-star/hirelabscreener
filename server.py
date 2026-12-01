@@ -7332,7 +7332,7 @@ def _extension_score_match():
         jd_vec = _mandate_jd_vector(conn, mid)
         to_embed, slots = [], []
         if jd_vec is None:
-            to_embed.append(mandate_jd_text(m)); slots.append('jd')
+            to_embed.append(mandate_jd_text(m, for_embedding=True)); slots.append('jd')
         to_embed.append(cv_full);  slots.append('cv_full')
         to_embed.append(cv_core);  slots.append('cv_core')
         if must_text:
@@ -9394,7 +9394,8 @@ def _backfill_candidate_facets(conn, cap, api_key):
 # v2 = v1 + Must-Have and Good-To-Have skill lists (Wave 2)
 # v3 = v2 with the JD no longer truncated at 6,000 chars (chunked embedding)
 # v4 = v3 + boolean-query requirement terms
-JD_TEXT_VERSION = 4
+# v5 = v4 without client name, CTC numbers and excluded terms (see mandate_jd_text)
+JD_TEXT_VERSION = 5
 JD_TEXT_TEMPLATE = f'jd-template-v{JD_TEXT_VERSION}'
 
 def _jd_cfg_enabled():
@@ -9633,20 +9634,31 @@ def _invalidate_mandate_vector(conn, mid):
         pass  # table may not exist yet on a fresh DB; backfill will handle it
 
 
-def mandate_jd_text(m):
-    """Build the embeddable text for a mandate/JD: role, client, division,
-    location, CTC band and the full JD body. Labelled for the model."""
+def mandate_jd_text(m, for_embedding=False):
+    """Build the text for a mandate/JD: role, client, division, location, CTC
+    band and the full JD body. Labelled for the model.
+
+    for_embedding=True is the text the JD VECTOR is built from (v5, Dec 2026).
+    It leaves out three things a vector cannot use and that pulled the wrong
+    people up in Matching Candidates:
+      - excluded boolean terms: an embedding has no "NOT", so "Excluded: EPC"
+        moved the vector TOWARDS EPC profiles
+      - the client's name: it pulled up people who merely mention the client
+      - the CTC numbers: a vector does not compare numbers
+    Exclusions, budget and client are applied in code instead (modules/match_rank.py).
+    Prompts (Naukri Screener, AI checks) keep the full text."""
     lines = []
     def add(label, val):
         v = (val or '').strip() if isinstance(val, str) else val
         if v:
             lines.append(f'{label}: {v}')
     add('Role', str(_row_get(m, 'role')))
-    add('Client', str(_row_get(m, 'client')))
+    if not for_embedding:
+        add('Client', str(_row_get(m, 'client')))
     add('Division', str(_row_get(m, 'division')))
     add('Location', str(_row_get(m, 'location')))
     cmin, cmax = _row_get(m, 'ctc_min', ''), _row_get(m, 'ctc_max', '')
-    if cmin or cmax:
+    if (cmin or cmax) and not for_embedding:
         add('CTC Range', f'{cmin}-{cmax} LPA')
     # Skill requirements are part of what the role IS, so they belong in the
     # embedded text. Must-haves are listed first and labelled as required, which
@@ -9659,7 +9671,7 @@ def mandate_jd_text(m):
         _g, _ex = boolean_groups(parse_boolean_query(bq))
         if _g:
             add('Required (any of each line)', '; '.join(', '.join(gr) for gr in _g))
-        if _ex:
+        if _ex and not for_embedding:
             add('Excluded', ', '.join(_ex))
     must = mandate_skills(m, 'must_have_skills')
     good = mandate_skills(m, 'good_to_have_skills')
@@ -9697,7 +9709,7 @@ def embed_mandate_jd(conn, m, api_key):
     """Generate + store the JD vector for one mandate. Returns status string."""
     import time as _time
     mid = m['id']
-    txt = mandate_jd_text(m)
+    txt = mandate_jd_text(m, for_embedding=True)
     if not txt.strip():
         _store_mandate_vec(conn, mid, None, '', 'empty')
         return 'empty'

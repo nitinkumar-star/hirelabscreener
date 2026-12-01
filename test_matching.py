@@ -242,3 +242,145 @@ def test_diag_admin_only(srv):
         assert cl(srv, RIYA).get(path).status_code in (403, 404)
     assert cl(srv, RIYA).post(f'/api/match/diag/job/{M_R}/compare').status_code in (403, 404)
     assert cl(srv, OADMIN).get(f'/api/match/diag/job/{M_A}').status_code == 404
+
+
+# ── ranking: limits, exclusions, client rejections, "Not a fit", AI check ─────
+M_LIM, M_LT2 = 96108, 96109
+G_OK, G_OVER, G_EPC, G_REJ, G_FAR, G_UNK = 96211, 96212, 96213, 96214, 96215, 96216
+
+
+@pytest.fixture(scope='module')
+def ranked(srv):
+    conn = srv.get_db(); c = conn.cursor(); now = srv.ts()
+
+    def ins(t, **kw):
+        c.execute(f"INSERT OR REPLACE INTO {t} ({','.join(kw)}) VALUES ({','.join('?' * len(kw))})", list(kw.values()))
+    ins('mandates', id=M_LIM, role='Solar Design Engineer', client='L&T', status='active', owner_id=CO,
+        assigned_user_id=ADMIN, created_at=now, jd='PV plant design JD', location='Pune', exp_min=5, exp_max=10,
+        ctc_max=15, boolean_query='solar AND (pvsyst OR autocad) NOT EPC')
+    ins('mandates', id=M_LT2, role='Old L&T job', client='l&t ', status='closed', owner_id=CO,
+        assigned_user_id=ADMIN, created_at=now, jd='x')
+    c.execute("INSERT OR REPLACE INTO mandate_vectors (mandate_id, embedding_vec, status) VALUES (?,?,'completed')",
+              (M_LIM, blob([1, 0, 0])))
+
+    def cand(cid, mid, name, vec, stage='Central DB', **kw):
+        row = dict(id=cid, mandate_id=mid, name=name, stage=stage, phone='98222%05d' % (cid % 100000), owner_id=CO,
+                   created_at=now, company='Tata Power', designation='Solar Design Engineer', experience=7,
+                   ctc_current=12, location='Pune', key_skills='["solar", "PVsyst"]',
+                   embedding=json.dumps(vec), embedding_vec=blob(vec), embedding_status='completed',
+                   embedding_text_version='candidate-template-v2')
+        row.update(kw)
+        ins('candidates', **row)
+    cand(G_OK, M_POOL, 'Good Fit', [0.90, 0.10, 0.05])
+    cand(G_OVER, M_POOL, 'Over Budget', [0.99, 0.01, 0], ctc_current=30)                  # closest vector of all
+    cand(G_EPC, M_POOL, 'Epc Person', [0.98, 0.02, 0], designation='EPC Solar Engineer')
+    cand(G_REJ, M_LT2, 'Rejected Before', [0.97, 0.03, 0], stage='Client Rejected on Paper')
+    cand(G_FAR, M_POOL, 'Far City', [0.85, 0.15, 0.05], location='Chennai')
+    cand(G_UNK, M_POOL, 'Thin Profile', [0.80, 0.20, 0.05], experience=0, ctc_current=0, location='')
+    conn.commit(); conn.close()
+    return srv
+
+
+def test_ranking_uses_limits_not_just_the_vector(ranked):
+    a = cl(ranked, ADMIN)
+    r = a.get(f'/api/match/mandate/{M_LIM}/candidates').get_json()
+    ids = [x['id'] for x in r['results']]
+    assert G_OVER not in ids and G_EPC not in ids and G_REJ not in ids   # out of range: hidden by default
+    assert r['out_of_range'] >= 3
+    assert ids.index(G_OK) < ids.index(G_FAR)                             # same city beats relocation
+    by = {x['id']: x for x in r['results']}
+    ok = by[G_OK]
+    assert ok['parts']['exp'] == 100 and ok['parts']['ctc'] == 100 and ok['parts']['location'] == 100
+    assert ok['skills']['total'] == 2 and ok['skills']['hit'] == 2         # solar, pvsyst/autocad
+    assert 'relocation' in by[G_FAR]['flags']
+    assert by[G_UNK]['parts']['exp'] is None and not by[G_UNK]['out_of_range']
+    assert r['job_limits']['excluded'] == ['epc'] and r['job_limits']['ctc_max'] == 15
+    # show_out lists them, below everyone in range, with the reason
+    o = a.get(f'/api/match/mandate/{M_LIM}/candidates?show_out=1').get_json()['results']
+    byo = {x['id']: x for x in o}
+    assert byo[G_OVER]['out_of_range'] and 'over the 15 LPA budget' in byo[G_OVER]['why_out'][0]
+    assert 'excludes' in byo[G_EPC]['why_out'][0]
+    assert any('Rejected by L&T' in w for w in byo[G_REJ]['why_out'])
+    flags = [x['out_of_range'] for x in o]
+    assert flags == sorted(flags)                                         # in range first, then out of range
+    assert max(x['score'] for x in o if x['out_of_range']) <= 44
+
+
+def test_not_a_fit_hides_and_can_be_undone(ranked):
+    a = cl(ranked, ADMIN)
+    r = a.post(f'/api/match/mandate/{M_LIM}/feedback', json={'candidate_id': G_FAR, 'reason': 'only Pune'}).get_json()
+    assert r['ok']
+    res = a.get(f'/api/match/mandate/{M_LIM}/candidates').get_json()
+    assert G_FAR not in [x['id'] for x in res['results']] and res['not_a_fit'] == 1
+    hid = a.get(f'/api/match/mandate/{M_LIM}/candidates?show_hidden=1').get_json()['results']
+    assert {x['id']: x for x in hid}[G_FAR]['not_a_fit_reason'] == 'only Pune'
+    # other jobs are not affected
+    assert a.post(f'/api/match/mandate/{M_LIM}/feedback', json={'candidate_id': G_FAR, 'verdict': 'clear'}).get_json()['ok']
+    assert G_FAR in [x['id'] for x in a.get(f'/api/match/mandate/{M_LIM}/candidates').get_json()['results']]
+    a.post(f'/api/match/mandate/{M_LIM}/feedback', json={'candidate_id': G_FAR, 'reason': 'only Pune'})
+    # scope: a recruiter without the job cannot mark, another agency cannot either
+    assert cl(ranked, RIYA).post(f'/api/match/mandate/{M_LIM}/feedback', json={'candidate_id': G_OK}).status_code == 404
+    assert cl(ranked, OADMIN).post(f'/api/match/mandate/{M_LIM}/feedback', json={'candidate_id': G_OK}).status_code == 404
+
+
+def test_ai_check_blends_and_is_cached(ranked, monkeypatch):
+    from modules import naukri_screen as ns
+    a = cl(ranked, ADMIN)
+    seen = {}
+
+    def fake_chunks(core, key, system, chunks, facts):
+        seen['system'] = system
+        seen['cards'] = [c for ch in chunks for c in ch]
+        seen['facts'] = facts
+        out = []
+        for ch in chunks:
+            res = []
+            for c in ch:
+                good = int(c['key']) == G_OK
+                res.append({'key': c['key'], 'role_fit': 4 if good else 1, 'domain_fit': 4 if good else 1,
+                            'core_fit': 3 if good else 0, 'rule_break': '', 'reason': 'fits' if good else 'weak',
+                            'flags': []})
+            out.append(({'results': res}, None))
+        return out
+    monkeypatch.setattr(ns, '_screen_chunks', fake_chunks)
+    monkeypatch.setattr(ns, '_deepseek_key', lambda core: 'ds-test')
+    r = a.post(f'/api/match/mandate/{M_LIM}/ai-check', json={'candidate_ids': [G_OK, G_UNK, C_O]}).get_json()
+    assert r['ok'] and r['checked'] == 2                                  # other agency's person skipped
+    v = {x['id']: x for x in r['results']}
+    assert v[G_OK]['verdict'] == 'open' and v[G_UNK]['verdict'] == 'skip'
+    card = [c for c in seen['cards'] if c['key'] == str(G_OK)][0]['text']
+    assert card.startswith('Current: Solar Design Engineer at Tata Power') and '98222' not in card   # phone never sent
+    assert seen['facts'][str(G_OK)]['exp'] == 7 and seen['facts'][str(G_OK)]['location_ok'] is True
+    assert 'NOT A FIT' in seen['system'] and 'only Pune' in seen['system']   # the recruiter's marks teach the AI
+    res = {x['id']: x for x in a.get(f'/api/match/mandate/{M_LIM}/candidates').get_json()['results']}
+    assert res[G_OK]['ai']['verdict'] == 'open' and res[G_UNK]['ai']['verdict'] == 'skip'
+    assert res[G_UNK]['score'] <= 44 and res[G_OK]['score'] > res[G_UNK]['score']
+    # a changed profile voids that person's check; the others stay
+    conn = ranked.get_db()
+    conn.execute("UPDATE candidates SET designation='Solar Sales Engineer' WHERE id=?", (G_UNK,)); conn.commit(); conn.close()
+    res = {x['id']: x for x in a.get(f'/api/match/mandate/{M_LIM}/candidates').get_json()['results']}
+    assert 'ai' not in res[G_UNK] and res[G_OK]['ai']['verdict'] == 'open'
+    # a changed job voids all of them
+    conn = ranked.get_db()
+    conn.execute("UPDATE mandates SET jd='PV plant design JD, now with storage' WHERE id=?", (M_LIM,)); conn.commit(); conn.close()
+    res = {x['id']: x for x in a.get(f'/api/match/mandate/{M_LIM}/candidates').get_json()['results']}
+    assert 'ai' not in res[G_OK]
+
+
+def test_ai_check_guards(ranked, monkeypatch):
+    from modules import naukri_screen as ns
+    a = cl(ranked, ADMIN)
+    monkeypatch.setattr(ns, '_deepseek_key', lambda core: '')
+    assert a.post(f'/api/match/mandate/{M_LIM}/ai-check', json={'candidate_ids': [G_OK]}).status_code == 400
+    assert a.post(f'/api/match/mandate/{M_LIM}/ai-check', json={}).status_code == 400
+    assert cl(ranked, OADMIN).post(f'/api/match/mandate/{M_LIM}/ai-check', json={'candidate_ids': [G_OK]}).status_code == 404
+
+
+def test_jd_vector_text_leaves_out_what_a_vector_cannot_use(srv):
+    m = {'role': 'Solar Design Engineer', 'client': 'L&T', 'location': 'Pune', 'ctc_min': 8, 'ctc_max': 15,
+         'boolean_query': 'solar AND pvsyst NOT EPC', 'jd': 'Design PV plants'}
+    vec_txt = srv.mandate_jd_text(m, for_embedding=True)
+    full = srv.mandate_jd_text(m)
+    assert 'L&T' not in vec_txt and 'LPA' not in vec_txt and 'epc' not in vec_txt.lower() and 'pvsyst' in vec_txt
+    assert 'Client: L&T' in full and 'Excluded: epc' in full and 'CTC Range' in full     # prompts keep everything
+    assert srv.JD_TEXT_TEMPLATE == 'jd-template-v5'
