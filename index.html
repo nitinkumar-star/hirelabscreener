@@ -375,6 +375,7 @@ button,input,textarea,select{font-family:inherit}
     position:fixed; inset:0 auto 0 0; width:240px; z-index:40;
     transform:translateX(-100%); transition:transform .22s ease;
     box-shadow:var(--shadow-md);
+    overflow-y:auto; overscroll-behavior:contain;   /* long menu: scroll down to Admin Panel / Settings */
   }
   #sidebar.mobile-open{transform:translateX(0)}
   #sidebar.mobile-open ~ * #sidebar-backdrop,
@@ -913,7 +914,7 @@ body{font-size:14px !important; line-height:1.5}
   </div>
   <button class="w1-sb-search" type="button" onclick="w1FocusSearch()" title="Search candidates by name, email or phone (press /)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span style="flex:1">Search everything</span><kbd>/</kbd></button>
 
-  <div style="padding:6px 0 2px">
+  <div class="sb-nav-list" style="padding:6px 0 2px">
     <a href="#" class="sb-gear" id="sb-home" onclick="return navClick(event,goHome)"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Home</span><span class="sb-nav-sub">Today&#39;s focus &middot; insights</span></span></a>
     <!-- Command Center retired Oct 2026 -->
     <a href="#jobs" class="sb-gear" id="sb-jobs" onclick="return navClick(event,openJobs)"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 012-2h4a2 2 0 012 2v2"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Jobs</span><span class="sb-nav-sub">All mandates &middot; pipeline</span></span><span class="sb-nav-count w1-only" id="nav-jobs-count"></span></a>
@@ -26588,6 +26589,11 @@ input:focus,textarea:focus,select:focus{border-color:#0f766e !important}
   #app #sidebar .sb-mand-head{display:flex !important;padding:14px 4px 6px !important}
   #app #sidebar #sb-mandates{display:block !important;min-height:80px !important;flex:1 1 0 !important}
   #sidebar > div[style="flex:1 1 auto"]{flex:0 0 0 !important}
+  /* Menu grew to ~19 items (Dec 2026): on a laptop screen it pushed Admin Panel and
+     Settings off the bottom (the sidebar does not scroll). The menu scrolls on its
+     own now; logo, search, Admin / Settings and the user row always stay visible. */
+  #sidebar .sb-nav-list{flex:0 1 auto !important;min-height:96px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+  #sidebar > .sb-logo,#sidebar > .w1-sb-search,#sidebar > .sb-mand-head,#sidebar > .sb-bottom,#sidebar > .sb-user{flex-shrink:0 !important}
   #sb-user-role{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #sidebar .sb-mand-head .t{font-size:11px !important;font-weight:700;color:var(--muted) !important;letter-spacing:.06em}
   #sidebar .sb-mand-head .a{width:26px !important;height:26px !important;border:1px solid var(--line) !important;border-radius:7px !important;background:#fff !important;color:#0f766e !important;font-size:16px !important}
