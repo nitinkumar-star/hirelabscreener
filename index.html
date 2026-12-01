@@ -25979,7 +25979,23 @@ async function _bdhDone(id, box){
 .mt-empty{padding:46px 20px;text-align:center;color:var(--muted);font-size:13px;background:#fff;border:0.5px solid var(--line);border-radius:12px}
 .mt-empty b{display:block;color:var(--navy);font-size:15px;margin-bottom:4px}
 .mt-note{font-size:11.5px;color:var(--muted);margin-top:10px;line-height:1.5}
+.mt-b.ok{background:#E6F6F1;color:#0F8A6B}
+.mt-b.warn{background:#FBEDE4;color:#B5703F}
+.mt-b.bad{background:#FDEEEE;color:#A32D2D}
+.mt-parts{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;margin-top:5px}
+.mt-parts span{font-size:10px;padding:1px 6px;border-radius:8px;background:#F4F3EE;color:#5D6D7E;white-space:nowrap}
+.mt-parts span.g{background:#E6F6F1;color:#0F8A6B}.mt-parts span.m{background:#FBEDE4;color:#B5703F}.mt-parts span.r{background:#FDEEEE;color:#A32D2D}
+.mt-ai{font-size:11.5px;margin-top:5px;line-height:1.4}
+.mt-ai b{text-transform:uppercase;font-size:10px;padding:1px 6px;border-radius:8px;margin-right:4px}
+.mt-ai b.open{background:#E6F6F1;color:#0F8A6B}.mt-ai b.maybe{background:#FBEDE4;color:#B5703F}.mt-ai b.skip{background:#FDEEEE;color:#A32D2D}
+.mt-why{font-size:11.5px;color:#A32D2D;margin-top:4px}
+.mt-row.out{opacity:.72}
+.mt-score.wide{width:190px}
+.mt-limits{font-size:11.5px;color:var(--muted);background:#FAFAF7;border:0.5px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:10px;line-height:1.6}
+.mt-chk{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);cursor:pointer;white-space:nowrap}
 @media (max-width:760px){
+  .mt-parts{justify-content:flex-start}
+  .mt-score.wide{width:auto;flex:1 1 100%;text-align:left}
   .mt-row{flex-wrap:wrap}
   .mt-score{width:auto;flex:1;text-align:left}
   .mt-main{flex-basis:calc(100% - 70px)}
@@ -25988,15 +26004,30 @@ async function _bdhDone(id, box){
 </style>
 <script id="match-script">
 /* ═══ Vector matching: candidate "Job Matching" tab + mandate "Matching Candidates" tab.
-   Ranking is ONLY embedding similarity (profile + resume vector vs the JD vector),
-   served by modules/matching.py. No keyword matching. ═══ */
+   Job Matching ranks by embedding similarity only. Matching Candidates (Dec 2026):
+   the vector finds the closest people, modules/match_rank.py ranks them on role fit,
+   core skills, experience, CTC and location, and an optional AI check
+   (Naukri Screener rubric) is blended in. Served by modules/matching.py. ═══ */
 (function(){
   'use strict';
   var MS = window._matchState = window._matchState || {};
   function q(s){ return esc(s).replace(/'/g, '&#39;'); }
-  function scoreBox(sc, lo, hi){
-    var span = Math.max(1, hi - lo), w = Math.max(6, Math.round(((sc - lo) / span) * 100));
-    return '<div class="mt-score"><b>' + sc.toFixed(1) + '%</b><small>AI match</small><div class="mt-track"><i style="width:' + w + '%"></i></div></div>';
+  function scoreBox(sc, lo, hi, x){
+    if (!x || !x.parts) {
+      var span = Math.max(1, hi - lo), w = Math.max(6, Math.round(((sc - lo) / span) * 100));
+      return '<div class="mt-score"><b>' + sc.toFixed(1) + '%</b><small>AI match</small><div class="mt-track"><i style="width:' + w + '%"></i></div></div>';
+    }
+    var p = x.parts, cls = function(v){ return v == null ? '' : v >= 80 ? 'g' : v >= 50 ? 'm' : 'r'; };
+    var chip = function(lbl, v, txt, tip){ return '<span class="' + cls(v) + '" title="' + q(tip) + '">' + lbl + ' ' + (v == null ? '?' : txt) + '</span>'; };
+    var sk = x.skills;
+    var parts = chip('Role', p.role, p.role, 'How far above your database average this profile is for this JD (50 = average)' + (x.title_fit ? '. Designation fits: ' + x.title_fit : ''))
+      + (sk ? chip('Skills', p.skills, sk.hit + '/' + sk.total, sk.missing.length ? 'Not found: ' + sk.missing.join(', ') : 'All core items found') : '')
+      + chip('Exp', p.exp, p.exp >= 100 ? '✓' : p.exp > 0 ? '~' : '✗', p.exp == null ? 'No experience band on the job, or experience not known' : 'Experience against the job band')
+      + chip('CTC', p.ctc, p.ctc >= 100 ? '✓' : p.ctc > 0 ? '~' : '✗', p.ctc == null ? 'No budget on the job, or CTC not known' : 'Current CTC against the budget')
+      + chip('Loc', p.location, p.location >= 100 ? '✓' : '✗', p.location == null ? 'No city on the job, or location not known' : 'Current / preferred city against the job');
+    var w2 = Math.max(4, Math.round(sc));
+    return '<div class="mt-score wide"><b>' + Math.round(sc) + '</b><small>' + (x.ai ? 'Match (AI checked)' : 'Match score') + ' · vector ' + Math.round(x.vector_score) + '%</small>'
+      + '<div class="mt-track"><i style="width:' + w2 + '%' + (x.out_of_range ? ';background:#C9A27E' : '') + '"></i></div><div class="mt-parts">' + parts + '</div></div>';
   }
   function whereBadge(x){
     if (x.where === 'pool') return '<span class="mt-b pool">Central DB</span>';
@@ -26009,9 +26040,10 @@ async function _bdhDone(id, box){
   // ───────────────────────── Mandate: Matching Candidates ─────────────────
   window.renderMatchingCandidates = async function(el){
     var m = S.activeMandate; if (!m) return;
-    var st = MS[m.id] = MS[m.id] || {limit: 50, min: 0, show: 'all', sel: {}};
+    var st = MS[m.id] = MS[m.id] || {limit: 50, min: 0, show: 'all', sel: {}, out: false, hidden: false};
     el.innerHTML = '<div class="mt-wrap"><div class="loading"><div class="spinner"></div>Finding matching candidates with AI…</div></div>';
-    var r = await req('GET', '/match/mandate/' + m.id + '/candidates?limit=' + st.limit + '&min=' + st.min);
+    var r = await req('GET', '/match/mandate/' + m.id + '/candidates?limit=' + st.limit + '&min=' + st.min
+      + (st.out ? '&show_out=1' : '') + (st.hidden ? '&show_hidden=1' : ''));
     if (S.activeTab !== 'Matching Candidates' || !S.activeMandate || S.activeMandate.id !== m.id) return;
     st.data = r;
     paintMatching(el, m, st);
@@ -26019,10 +26051,14 @@ async function _bdhDone(id, box){
   function paintMatching(el, m, st){
     var r = st.data || {};
     var head = '<div class="mt-head"><div><div class="mt-title">Matching candidates</div>'
-      + '<div class="mt-sub">Ranked by AI from each candidate’s profile + resume vector against this job’s JD vector. No keyword matching. '
-      + 'People already in this pipeline are not shown. Someone in another live job is <b>copied</b> here (they stay in that pipeline too); Central DB candidates are moved.</div></div>'
-      + '<div class="mt-ctl"><select data-mt="min"><option value="0">Any match %</option>' + [40, 50, 60, 70].map(function(v){ return '<option value="' + v + '"' + (st.min == v ? ' selected' : '') + '>' + v + '%+ match</option>'; }).join('') + '</select>'
+      + '<div class="mt-sub">AI finds the closest profiles to this JD, then ranks them on <b>role fit, core skills, experience, CTC and location</b>. '
+      + 'People outside the job’s experience band or budget, with an excluded term in their current role, or rejected by this client before are hidden (tick “Out of range” to see them). '
+      + '<b>AI check</b> reads the top profiles the way the Naukri Screener does. People already in this pipeline are not shown; someone in another live job is <b>copied</b> here, Central DB candidates are moved.</div></div>'
+      + '<div class="mt-ctl"><select data-mt="min"><option value="0">Any score</option>' + [40, 50, 60, 70].map(function(v){ return '<option value="' + v + '"' + (st.min == v ? ' selected' : '') + '>Score ' + v + '+</option>'; }).join('') + '</select>'
       + '<select data-mt="show"><option value="all">Everyone</option><option value="free"' + (st.show === 'free' ? ' selected' : '') + '>Free (Central DB, closed, rejected)</option><option value="active"' + (st.show === 'active' ? ' selected' : '') + '>In other live jobs</option></select>'
+      + '<label class="mt-chk"><input type="checkbox" data-mt="out"' + (st.out ? ' checked' : '') + '> Out of range' + (r.out_of_range ? ' (' + r.out_of_range + ')' : '') + '</label>'
+      + '<label class="mt-chk"><input type="checkbox" data-mt="hidden"' + (st.hidden ? ' checked' : '') + '> Not a fit' + (r.not_a_fit ? ' (' + r.not_a_fit + ')' : '') + '</label>'
+      + '<button class="btn btn-o" data-mt="ai" style="font-size:12px" title="AI reads the top 30 profiles on this list against the job, its breakdown and your screening rules (DeepSeek)">&#10024; AI check top 30</button>'
       + '<button class="btn btn-o" data-mt="refresh" style="font-size:12px" title="Refresh">&#8635; Refresh</button>'
       + (isAdm() ? '<button class="btn btn-o" data-mt="diag" style="font-size:12px" title="Read-only report on why these matches look the way they do">Diagnose <span class="w1-adm">admin</span></button>' : '')
       + '</div></div>';
@@ -26033,8 +26069,19 @@ async function _bdhDone(id, box){
     var nSel = list.filter(function(x){ return st.sel[x.id]; }).length;
     var lo = list.length ? list[list.length - 1].score : 0, hi = list.length ? list[0].score : 100;
     var html = '<div class="mt-wrap">' + head;
+    var jl = r.job_limits;
+    if (jl) {
+      var lb = [];
+      lb.push('Experience: ' + (jl.exp_min || jl.exp_max ? (jl.exp_min || 0) + '–' + (jl.exp_max || '∞') + ' yrs' : '<i>not set</i>'));
+      lb.push('Budget: ' + (jl.ctc_max ? 'up to ' + jl.ctc_max + ' LPA' : '<i>not set</i>'));
+      lb.push('Cities: ' + (jl.locations && jl.locations.length ? esc(jl.locations.join(', ')) : '<i>any</i>'));
+      lb.push('Core: ' + (jl.core_items && jl.core_items.length ? esc(jl.core_items.join(' · ')) : '<i>none — add must-have skills, a boolean string or a Job Breakdown</i>'));
+      if (jl.excluded && jl.excluded.length) lb.push('Excluded: ' + esc(jl.excluded.join(', ')));
+      html += '<div class="mt-limits"><b>What this job is ranked on</b> — ' + lb.join(' &nbsp;|&nbsp; ')
+        + (!(jl.exp_min || jl.exp_max) || !jl.ctc_max ? '<br>Tip: set the experience band and CTC budget in Mandate Setup — without them nobody can be filtered out on those.' : '') + '</div>';
+    }
     if (!list.length) {
-      html += '<div class="mt-empty"><b>No matching candidates</b>' + (st.min ? 'Try a lower match %.' : 'Everyone suitable is already in this pipeline.') + '</div>';
+      html += '<div class="mt-empty"><b>No matching candidates</b>' + (st.min ? 'Try a lower score.' : (r.out_of_range && !st.out ? r.out_of_range + ' people are out of range — tick “Out of range” to see them.' : 'Everyone suitable is already in this pipeline.')) + '</div>';
     } else {
       html += '<div class="mt-bar"><label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-mt="all"' + (nSel && nSel === list.length ? ' checked' : '') + '> Select all ' + list.length + '</label>'
         + '<span style="color:var(--muted)">' + nSel + ' selected</span>'
@@ -26043,23 +26090,32 @@ async function _bdhDone(id, box){
         var meta = [x.designation && x.company ? x.designation + ' @ ' + x.company : (x.designation || x.company),
                     x.experience ? x.experience + ' yrs' : '', x.location, x.ctc_current ? x.ctc_current + ' LPA' : '',
                     (+x.notice_period > 0) ? 'NP ' + x.notice_period + 'd' : ''].filter(Boolean).join(' · ');
-        return '<div class="mt-row">'
+        var fl = (x.flags || []).map(function(f){
+          var c = /target|fits/.test(f) ? 'ok' : /budget|far|relocation|expects|was |mentions|client/.test(f) ? 'warn' : '';
+          return '<span class="mt-b ' + c + '">' + q(f) + '</span>'; }).join('');
+        var ai = x.ai ? '<div class="mt-ai"><b class="' + x.ai.verdict + '">' + x.ai.verdict + ' ' + Math.round(x.ai.score) + '</b>' + q(x.ai.reason || '') + '</div>' : '';
+        var why = (x.why_out && x.why_out.length) ? '<div class="mt-why">Out of range: ' + q(x.why_out.join(' · ')) + '</div>' : '';
+        var nf = x.not_a_fit ? '<div class="mt-why" style="color:var(--muted)">Marked not a fit' + (x.not_a_fit_reason ? ': ' + q(x.not_a_fit_reason) : '') + '</div>' : '';
+        return '<div class="mt-row' + (x.out_of_range || x.not_a_fit ? ' out' : '') + '">'
           + '<input type="checkbox" data-mt="sel" data-id="' + x.id + '"' + (st.sel[x.id] ? ' checked' : '') + '>'
           + (typeof avatarHtml === 'function' ? avatarHtml(x.name, 34) : '')
           + '<div class="mt-main"><div class="mt-name" data-mt="open" data-id="' + x.id + '" data-mid="' + (x.current_mandate_id || '') + '" title="Open profile in a new tab">' + q(x.name) + '</div>'
           + '<div class="mt-meta">' + q(meta) + '</div>'
           + '<div class="mt-badges">' + whereBadge(x)
           + (x.resume_in_vector ? '<span class="mt-b cv" title="Resume text is part of this AI match">Resume in AI</span>' : '<span class="mt-b nocv" title="Matched on profile only (no readable resume in the vector)">Profile only</span>')
-          + (x.also_in ? '<span class="mt-b">+' + x.also_in + ' more record' + (x.also_in > 1 ? 's' : '') + '</span>' : '') + '</div></div>'
-          + scoreBox(x.score, lo, hi)
+          + (x.also_in ? '<span class="mt-b">+' + x.also_in + ' more record' + (x.also_in > 1 ? 's' : '') + '</span>' : '') + fl + '</div>' + ai + why + nf + '</div>'
+          + scoreBox(x.score, lo, hi, x)
           + '<div class="mt-act">'
           + (x.phone ? '<button class="btn btn-o" style="font-size:12px;padding:6px 9px" data-mt="call" data-phone="' + q(x.phone) + '" data-name="' + q(x.name) + '" title="Call on my phone">&#128222;</button>' : '')
+          + (x.not_a_fit
+              ? '<button class="btn btn-o" style="font-size:12px;padding:6px 9px" data-mt="fit-undo" data-id="' + x.id + '" title="Show this person in this job again">Undo</button>'
+              : '<button class="btn btn-o" style="font-size:12px;padding:6px 9px" data-mt="nofit" data-id="' + x.id + '" title="Not a fit for this job: hide them here and teach the AI check">&#10005;</button>')
           + '<button class="btn btn-g" style="font-size:12px;padding:6px 11px" data-mt="add-one" data-id="' + x.id + '" title="' + (x.action === 'move' ? 'Move from Central DB' : 'Copy into this pipeline') + '">+ Add</button>'
           + '</div></div>';
       }).join('') + '</div>';
       if (r.more) html += '<div style="text-align:center;margin-top:12px"><button class="btn btn-o" data-mt="more" style="font-size:12px">Show more</button></div>';
     }
-    html += '<div class="mt-note">Ranked ' + (r.scanned || 0) + ' candidates with an AI profile.'
+    html += '<div class="mt-note">Searched ' + (r.scanned || 0) + ' candidates with an AI profile. Score = role fit 40, core skills 25, experience 15, CTC 10, location 10 (a part shown as ? is not counted); after an AI check the AI’s verdict carries 60%.'
       + (r.not_embedded ? ' ' + r.not_embedded + ' candidate' + (r.not_embedded > 1 ? 's are' : ' is') + ' still waiting for their AI profile and cannot be matched yet (this fills up automatically in the background).' : '') + '</div></div>';
     el.innerHTML = html;
     bind(el, m, st);
@@ -26079,6 +26135,25 @@ async function _bdhDone(id, box){
       if (k === 'open') { if (typeof openCandidateInNewTab === 'function') openCandidateInNewTab(id, +b.getAttribute('data-mid') || null); return; }
       if (k === 'call') { if (typeof pushCall === 'function') pushCall(b.getAttribute('data-phone'), b.getAttribute('data-name')); return; }
       if (k === 'add-one') return addToJob(el, m, st, [id]);
+      if (k === 'out') { st.out = b.checked; st.sel = {}; return renderMatchingCandidates(el); }
+      if (k === 'hidden') { st.hidden = b.checked; st.sel = {}; return renderMatchingCandidates(el); }
+      if (k === 'nofit' || k === 'fit-undo') {
+        var reason = '';
+        if (k === 'nofit') { reason = prompt('Why is this person not a fit for this job? (optional — the AI check learns from it)', ''); if (reason === null) return; }
+        var fr = await req('POST', '/match/mandate/' + m.id + '/feedback', {candidate_id: id, verdict: k === 'nofit' ? 'no' : 'clear', reason: reason});
+        if (!fr || !fr.ok) { toast('ERR', esc((fr && fr.error) || 'Could not save')); return; }
+        toast('OK', k === 'nofit' ? 'Hidden from this job' : 'Shown again');
+        return renderMatchingCandidates(el);
+      }
+      if (k === 'ai') {
+        var pick = (st.data.results || []).filter(function(x){ return !x.out_of_range && !x.not_a_fit; }).slice(0, 30).map(function(x){ return x.id; });
+        if (!pick.length) { toast('ERR', 'Nobody in range to check'); return; }
+        b.disabled = true; b.textContent = 'AI is reading ' + pick.length + ' profiles…';
+        var ar = await req('POST', '/match/mandate/' + m.id + '/ai-check', {candidate_ids: pick});
+        if (!ar || !ar.ok) { toast('ERR', esc((ar && ar.error) || 'AI check failed')); b.disabled = false; b.innerHTML = '&#10024; AI check top 30'; return; }
+        toast('OK', 'AI checked ' + ar.checked + ': ' + ar.counts.open + ' open, ' + ar.counts.maybe + ' maybe, ' + ar.counts.skip + ' skip');
+        return renderMatchingCandidates(el);
+      }
       if (k === 'add-sel') return addToJob(el, m, st, Object.keys(st.sel).filter(function(x){ return st.sel[x]; }).map(Number));
     };
     el.onchange = function(e){
