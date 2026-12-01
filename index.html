@@ -6405,6 +6405,7 @@ function _gmTopbar(){
       +mi("ebSetPane('none')",(_ebPaneMode()==='none'?'&#10003; ':'')+'No split')+mi("ebSetPane('right')",(_ebPaneMode()==='right'?'&#10003; ':'')+'Right of inbox')
       +'<div class="gm-mh">Inbox</div>'+mi('ebToggleTabs()',(_gmTabsOn()?'&#10003; ':'')+'Primary / Updates / Promotions tabs')
       +mi('_gmShortcuts()','Keyboard shortcuts')
+      +mi('ebSyncDiag()','Sync check (ATS vs Gmail)')
       +(rec?'':'<div class="gm-mh">Account</div>'+mi('openSignatureEditor()','Signature')+mi('openEmailSelfTest()','Self-Test')+mi('ebRethread(null)','Fix threads'))
     +'</div></div></div></div>';
 }
@@ -6457,6 +6458,60 @@ function _gmShortcuts(){
     +'<div class="modal-body"><table class="gm-keys">'+rows.map(function(r){ return '<tr><td><kbd>'+r[0]+'</kbd></td><td>'+r[1]+'</td></tr>'; }).join('')+'</table></div></div>';
   document.body.appendChild(bg);
 }
+// Sync check (Wave 1, step one): a READ-ONLY report of why this mailbox differs
+// from Gmail (modules/mail_diag.py). Nothing is changed in Gmail or the ATS.
+var _EB_BUCKETS=[['unread_in_gmail','Unread in Gmail too','ok','The ATS is right about these.'],
+  ['read_in_gmail_recent','Read in Gmail (last 30 days)','bad','The sync should have picked these up.'],
+  ['read_in_gmail_old','Read in Gmail (older than 30 days)','bad','The sync never refreshes mail this old.'],
+  ['archived_in_gmail_read','Archived in Gmail, read','bad','Gone from Gmail’s Inbox; the ATS still lists them.'],
+  ['archived_in_gmail_unread','Archived in Gmail, still unread','warn','Gone from Gmail’s Inbox (archived or a filter).'],
+  ['trash_or_spam','In Gmail Trash / Spam','bad','Deleted or marked spam in Gmail.'],
+  ['not_found','Not found in Gmail','warn','Deleted, or older than the check reached.'],
+  ['no_message_id','No Message-ID','warn','Cannot be matched to Gmail.']];
+async function ebSyncDiag(){
+  var ex=document.getElementById('modal-ebdiag'); if(ex) ex.remove();
+  var bg=document.createElement('div'); bg.className='modal-bg open'; bg.id='modal-ebdiag'; bg.onclick=function(e){ if(e.target===bg) bg.remove(); };
+  bg.innerHTML='<div class="modal ebd" role="dialog" aria-modal="true" aria-label="Sync check"><div class="modal-head"><span class="modal-title">Sync check: ATS vs Gmail</span>'
+    +'<button class="modal-x" aria-label="Close" onclick="document.getElementById(\'modal-ebdiag\').remove()">&#10005;</button></div>'
+    +'<div class="modal-body" id="ebd-body"><div class="loading" style="padding:30px"><div class="spinner"></div>Reading Gmail (read-only)… a big mailbox can take a minute.</div></div></div>';
+  document.body.appendChild(bg);
+  var r; try{ r=await req('GET','/emailbox/sync-diagnosis'+_ebBoxQ('?')); }catch(e){ r={error:'The check failed'}; }
+  var body=document.getElementById('ebd-body'); if(!body) return;
+  if(!r||!r.ok){ body.innerHTML='<div class="ebd-v bad">'+esc((r&&r.error)||'The check failed')+'</div>'; return; }
+  window._ebDiag=r;
+  var b=r.unread_check.buckets, n=r.unread_check.checked||0, g=r.gmail||{}, a=r.ats||{}, st=function(x){ return x?Number(x.messages).toLocaleString('en-IN'):'–'; };
+  var h='<div class="ebd-sub">'+esc(r.mailbox||'')+' · '+(r.box==='me'?'your mailbox':'company mailbox')+' · read-only, nothing was changed · '+r.seconds+'s</div>';
+  h+='<div class="ebd-vs">'+(r.verdicts||[]).map(function(v){ return '<div class="ebd-v '+v.level+'">'+esc(v.text)+'</div>'; }).join('')+'</div>';
+  h+='<h4>The '+n.toLocaleString('en-IN')+' mails the ATS shows as unread'+(r.unread_check.capped?' (newest '+n+' checked)':'')+'</h4><table class="ebd-t">'
+    +_EB_BUCKETS.map(function(k){ var c=b[k[0]]||0; return '<tr><td><span class="ebd-dot '+k[2]+'"></span>'+k[1]+'<small>'+k[3]+'</small></td><td class="n">'+c+'</td><td style="width:38%">'
+      +'<i class="ebd-bar '+k[2]+'" style="width:'+(n?Math.max(c?3:0,Math.round(c*100/n)):0)+'%"></i></td></tr>'; }).join('')+'</table>';
+  h+='<h4>Gmail vs ATS</h4><table class="ebd-t"><tr><th></th><th class="n">Gmail</th><th class="n">ATS</th></tr>'
+    +'<tr><td>Unread in Inbox</td><td class="n">'+(g.inbox_unread_conversations!=null?g.inbox_unread_conversations+' conv.':'–')+' / '+(g.inbox?g.inbox.unseen:'–')+' msgs</td><td class="n">'+a.inbox_unread+' msgs / '+a.inbox_unread_threads+' threads</td></tr>'
+    +'<tr><td>Inbox</td><td class="n">'+st(g.inbox)+'</td><td class="n">'+((a.folders||{}).Inbox?Number(a.folders.Inbox.messages).toLocaleString('en-IN'):0)+'</td></tr>'
+    +'<tr><td>All mail</td><td class="n">'+st(g.all)+'</td><td class="n">'+Number(a.total||0).toLocaleString('en-IN')+'</td></tr>'
+    +'<tr><td>Sent</td><td class="n">'+st(g.sent)+'</td><td class="n">'+((a.folders||{}).Sent?a.folders.Sent.messages:0)+'</td></tr>'
+    +'<tr><td>Starred</td><td class="n">'+st(g.starred)+'</td><td class="n">'+a.starred+'</td></tr>'
+    +'<tr><td>Drafts</td><td class="n">'+st(g.drafts)+'</td><td class="n">'+a.drafts+'</td></tr>'
+    +'<tr><td>Labels</td><td class="n">'+(g.labels||[]).length+'</td><td class="n">0</td></tr>'
+    +'<tr><td>Oldest mail in the ATS Inbox</td><td></td><td class="n">'+esc(((a.folders||{}).Inbox||{}).oldest||'–')+'</td></tr></table>';
+  var sm=r.unread_check.samples||{};
+  var ks=_EB_BUCKETS.filter(function(k){ return k[0]!=='unread_in_gmail' && sm[k[0]]; });
+  if(ks.length) h+='<h4>Examples</h4>'+ks.map(function(k){ return '<div class="ebd-ex"><b>'+k[1]+'</b>'+sm[k[0]].map(function(e){
+      return '<div><a href="#" onclick="document.getElementById(\'modal-ebdiag\').remove();openEmail('+e.id+');return false">'+esc(e.subject||'(no subject)')+'</a> <small>'+esc(e.from)+' · '+esc(e.date)+'</small></div>'; }).join('')+'</div>'; }).join('');
+  h+='<div class="ebd-foot"><button class="w1-btn pri" onclick="ebSyncDiagCopy(this)">Copy report</button><small>Paste it to Claude to plan the sync fix.</small></div>';
+  body.innerHTML=h;
+}
+function ebSyncDiagCopy(btn){
+  var r=window._ebDiag; if(!r) return;
+  var L=['HIRELAB EMAIL SYNC CHECK ('+(r.box==='me'?'own mailbox':'company mailbox')+', read-only)'];
+  (r.verdicts||[]).forEach(function(v){ L.push('['+v.level.toUpperCase()+'] '+v.text); });
+  L.push('','Unread buckets ('+r.unread_check.checked+' checked): '+_EB_BUCKETS.map(function(k){ return k[0]+'='+(r.unread_check.buckets[k[0]]||0); }).join(', '));
+  L.push('Gmail: '+JSON.stringify({inbox:r.gmail.inbox,unread_conversations:r.gmail.inbox_unread_conversations,all:r.gmail.all,sent:r.gmail.sent,drafts:r.gmail.drafts,starred:r.gmail.starred,labels:(r.gmail.labels||[]).slice(0,15)}));
+  L.push('ATS: '+JSON.stringify({total:r.ats.total,inbox_unread:r.ats.inbox_unread,inbox_unread_threads:r.ats.inbox_unread_threads,archived:r.ats.archived,trash:r.ats.trash,starred:r.ats.starred,drafts:r.ats.drafts,threads:r.ats.threads,no_message_id:r.ats.no_message_id,folders:r.ats.folders}));
+  L.push('Coverage: '+JSON.stringify(r.coverage),'Threads: '+JSON.stringify(r.threads),'Sync status: '+JSON.stringify(r.sync),'Limits: '+(r.limits_hit||[]).join('; ')+' | '+r.seconds+'s');
+  var t=L.join('\n'), done=function(){ btn.textContent='Copied ✓'; setTimeout(function(){ btn.textContent='Copy report'; },1800); };
+  if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done,function(){ _copyFallback(t,done); }); else _copyFallback(t,done);
+}
 function ebClearSearch(){ window._eb.q=''; var i=document.getElementById('eb-search'); if(i) i.value=''; window._eb.sel={}; window._eb.pg=0; ebLoadList(false); }
 // Gmail-style advanced search: fills the search box with operators.
 function ebAdvSearch(){
@@ -6493,7 +6548,7 @@ window.addEventListener('scroll',function(){ if(document.getElementById('eb2-adv
 // the settings / select / right-click menus, so Esc did nothing there.
 document.addEventListener('keydown',function(e){
   if(e.key!=='Escape') return;
-  var menu=document.querySelector('.gm-menu.open'), keys=document.getElementById('modal-gmkeys'), adv=document.getElementById('eb2-adv');
+  var menu=document.querySelector('.gm-menu.open'), keys=document.getElementById('modal-gmkeys')||document.getElementById('modal-ebdiag'), adv=document.getElementById('eb2-adv');
   if(menu){ _gmMenuClose(); }
   else if(keys){ keys.remove(); }
   else if(adv){ adv.remove(); var si=document.getElementById('eb-search'); if(si) si.focus(); }
@@ -27934,6 +27989,23 @@ a.w1-btn{text-decoration:none !important;color:var(--ink)}
 .gm .eb2-replybar .w1-btn{display:inline-flex;align-items:center;gap:8px;border:1px solid #747775;color:#444746;background:#fff;font-weight:500}
 .gm .eb2-replybar .w1-btn svg{width:16px;height:16px}
 .gm .eb2-replybar{margin-left:54px}
+.ebd{max-width:720px;width:94%}
+.ebd .modal-body{max-height:calc(100vh - 140px);overflow-y:auto}
+.ebd h4{font-size:13.5px;margin:16px 0 6px;color:#202124}
+.ebd-sub{font-size:12px;color:#5f6368;margin-bottom:10px}
+.ebd-vs{display:flex;flex-direction:column;gap:6px}
+.ebd-v{font-size:13px;line-height:1.45;padding:8px 10px;border-radius:8px;background:#f1f3f4;color:#3c4043}
+.ebd-v.bad{background:#fce8e6;color:#a50e0e}.ebd-v.warn{background:#fef7e0;color:#7a4a00}.ebd-v.ok{background:#e6f4ea;color:#137333}
+.ebd-t{width:100%;border-collapse:collapse;font-size:13px}
+.ebd-t td,.ebd-t th{padding:6px 4px;border-bottom:1px solid #f1f3f4;vertical-align:middle;text-align:left}
+.ebd-t th{font-size:11.5px;color:#5f6368;font-weight:600}
+.ebd-t .n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ebd-t small{display:block;font-size:11.5px;color:#5f6368}
+.ebd-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:#9aa0a6}
+.ebd-dot.ok,.ebd-bar.ok{background:#1e8e3e}.ebd-dot.bad,.ebd-bar.bad{background:#d93025}.ebd-dot.warn,.ebd-bar.warn{background:#f29900}
+.ebd-bar{display:block;height:8px;border-radius:4px}
+.ebd-ex{font-size:12.5px;margin-bottom:8px;line-height:1.6}.ebd-ex small{color:#5f6368}
+.ebd-foot{display:flex;align-items:center;gap:10px;margin-top:16px}.ebd-foot small{color:#5f6368}
 .gm-keys{width:100%;border-collapse:collapse;font-size:13.5px}.gm-keys td{padding:5px 6px;border-bottom:1px solid #f1f3f4}
 .gm-keys kbd{display:inline-block;background:#f1f3f4;border:1px solid #dadce0;border-radius:4px;padding:1px 7px;font-family:inherit;font-size:12.5px}
 @media (max-width: 900px){

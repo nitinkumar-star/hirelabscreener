@@ -74,6 +74,7 @@ _MODULE_NAMES = [
     'profile_groups',  # your own profile groups (Sales, Production …) with sub-fields, searchable in Talent
     'mail_sync',       # Gmail: guided connect, auto-sync of every mailbox, status + plain errors
     'mail_power',      # Email Box: delete reaches Gmail Trash, Gmail-style search, DeepSeek compose
+    'mail_diag',       # Email Box: read-only sync diagnosis (ATS vs Gmail), Wave 1 step one
     'intro_tour',      # first sign-in: a guided walk through every tab
     'ai_meter',        # AI cost meter in ₹: per agency and per recruiter
     'perf',            # Speed: indexes on the core tables (candidates, stage_history, events …)
