@@ -191,6 +191,7 @@ def test_gmail_counts_conversations_labels_and_coverage(srv, fake):
     assert 'Of the 8 mails the ATS counts as unread' in text and 'archived' in text
     assert 'stars are not synced' in text and 'Newsletter 320' in text and 'not in the ATS at all' in text
     assert r['verdicts'][0]['level'] == 'bad'
+    assert 'mirror has not run' in text
 
 
 def test_nothing_is_written_to_gmail_or_the_ats(srv, fake):
@@ -231,3 +232,16 @@ def test_access(srv, fake, monkeypatch):
     res = cl(srv, ADMIN).get('/api/emailbox/sync-diagnosis')
     assert res.status_code == 400 and res.get_json()['error'] == 'Email not configured'
     assert srv.app.test_client().get('/api/emailbox/sync-diagnosis').status_code in (401, 302)
+
+
+def test_mirror_lines_in_the_report(srv):
+    from modules.mail_diag import verdicts
+    base = {'unread_check': {'buckets': {}, 'checked': 0}, 'ats': {'inbox_unread': 0, 'starred': 0, 'drafts': 0},
+            'gmail': {}, 'coverage': {}, 'threads': {}, 'sync': {}, 'limits_hit': []}
+    ran = dict(base, mirror={'at': NOW, 'summary': {'mapped': 2900, 'read': 381, 'deleted': 35, 'rethreaded': 106}})
+    t = [v for v in verdicts(ran)]
+    assert any(l == 'ok' and 'marked read 381' in x and 'to Trash 35' in x for l, x in t)
+    guard = dict(base, mirror={'at': NOW, 'summary': {'mapped': 10, 'delete_guard': 900}})
+    assert verdicts(guard)[0][0] == 'bad' and '900 mails missing' in verdicts(guard)[0][1]
+    skip = dict(base, mirror={'at': NOW, 'summary': {'skipped': 'not a Gmail mailbox'}})
+    assert any('skipped: not a Gmail mailbox' in x for _l, x in verdicts(skip))
