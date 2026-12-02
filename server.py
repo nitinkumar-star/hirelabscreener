@@ -128,6 +128,65 @@ def detect_gender(*texts):
     return ''
 
 
+def skills_list(v):
+    """Any stored skills / tags value -> list of strings.
+    Accepts a list, a JSON array, a JSON-encoded string or plain text like
+    "Sales | MCCB, LV". Bulk adds once saved a plain string here (Dec 2026), and
+    the Talent page / profile expect a list — one such record froze the search.
+    Bits that are only a link ("LinkedIn: https://…") are dropped."""
+    if v is None:
+        return []
+    if isinstance(v, (bytes, bytearray)):
+        v = v.decode('utf-8', 'ignore')
+    if isinstance(v, str):
+        s = v.strip()
+        if not s:
+            return []
+        try:
+            v = json.loads(s)
+        except (ValueError, TypeError):
+            v = s
+    if isinstance(v, dict):
+        v = list(v.values())
+    if isinstance(v, str):
+        v = re.split(r'\s*[|,;\n]\s*', v)
+    if not isinstance(v, (list, tuple)):
+        v = [v]
+    out = []
+    for x in v:
+        if x is None or isinstance(x, (dict, list, tuple)):
+            continue
+        x = str(x).strip()
+        if x and not re.search(r'https?://|www\.', x, re.I):
+            out.append(x)
+    return out
+
+
+# Candidate columns that hold a JSON array of strings.
+_CAND_LIST_COLS = ('key_skills', 'secondary_skills', 'key_skill_tags', 'status_tags',
+                   'product_handles', 'geography_tags', 'function_tags', 'domain_tags')
+
+
+def _fix_candidate_list_cols(conn):
+    """One-off repair, safe to run on every start: rewrite any list column that
+    is not a JSON array (e.g. '"Sales Management | LinkedIn: …"') as one."""
+    cols = {r[1] for r in conn.execute('PRAGMA table_info(candidates)').fetchall()}
+    n = 0
+    for col in _CAND_LIST_COLS:
+        if col not in cols:
+            continue
+        rows = conn.execute("SELECT id, %s AS v FROM candidates WHERE COALESCE(%s,'') != '' "
+                            "AND substr(ltrim(%s),1,1) != '['" % (col, col, col)).fetchall()
+        for r in rows:
+            conn.execute('UPDATE candidates SET %s=? WHERE id=?' % col,
+                         (json.dumps(skills_list(r['v'])), r['id']))
+            n += 1
+    if n:
+        conn.commit()
+        print('[startup] repaired %d candidate list fields' % n)
+    return n
+
+
 def _cand_public(row):
     """Row -> client-safe dict without the heavy embedding columns."""
     d = dict(row)
@@ -14893,10 +14952,8 @@ def list_candidates(mid):
     out = []
     for r in rows:
         d = _cand_public(r)   # drop embedding / embedding_text / embedding_vec
-        try: d['key_skills'] = json.loads(d['key_skills'] or '[]')
-        except: d['key_skills'] = []
-        try: d['secondary_skills'] = json.loads(d['secondary_skills'] or '[]')
-        except: d['secondary_skills'] = []
+        d['key_skills'] = skills_list(d.get('key_skills'))
+        d['secondary_skills'] = skills_list(d.get('secondary_skills'))
         out.append(d)
     return jsonify(out)
 
@@ -22334,10 +22391,8 @@ def get_candidate(cid):
                      (cid, effective_company_id())).fetchone()
     if not r: conn.close(); return jsonify({'error': 'Not found'}), 404
     d = _cand_public(r)   # drop embedding / embedding_text / embedding_vec
-    try: d['key_skills'] = json.loads(d['key_skills'] or '[]')
-    except: d['key_skills'] = []
-    try: d['secondary_skills'] = json.loads(d['secondary_skills'] or '[]')
-    except: d['secondary_skills'] = []
+    d['key_skills'] = skills_list(d.get('key_skills'))
+    d['secondary_skills'] = skills_list(d.get('secondary_skills'))
     hist = conn.execute('SELECT * FROM stage_history WHERE candidate_id=? ORDER BY created_at', (cid,)).fetchall()
     d['history'] = [dict(h) for h in hist]
     wh = conn.execute('SELECT * FROM work_history WHERE candidate_id=? ORDER BY is_current DESC, sort_order ASC, id ASC', (cid,)).fetchall()
@@ -23463,7 +23518,7 @@ def bulk_add_candidates(mid):
              float(cand.get('ctc_current') or 0), float(cand.get('ctc_expected') or 0),
              int(cand.get('notice_period') or 0), cand.get('location',''),
              cand.get('phone',''), cand.get('email',''), cand.get('career_summary',''),
-             json.dumps(cand.get('key_skills') or []),
+             json.dumps(skills_list(cand.get('key_skills'))),
              'worth_opening', 'Manually added (bulk)', 'Screening', ts(), ts()))
         cid = c.lastrowid
         c.execute('INSERT INTO stage_history (candidate_id,from_stage,to_stage,note,created_at) VALUES (?,?,?,?,?)',
@@ -24224,10 +24279,8 @@ def central_search():
     for r in rows:
         d = _cand_public(r)
         d['previous'] = prev.get(r['id'], '')
-        try: d['key_skills'] = json.loads(d['key_skills'] or '[]')
-        except Exception: d['key_skills'] = []
-        try: d['status_tags'] = json.loads(d.get('status_tags') or '[]')
-        except Exception: d['status_tags'] = []
+        d['key_skills'] = skills_list(d.get('key_skills'))
+        d['status_tags'] = skills_list(d.get('status_tags'))
         d['central'] = (d.get('mandate_status') == 'central')
         if d['central']:
             d['mandate_role'] = None; d['mandate_client'] = None
@@ -24649,8 +24702,7 @@ def wa_queue(mid):
     fu_due = []
     for c in cands:
         d = dict(c)
-        try: d['key_skills'] = json.loads(d['key_skills'] or '[]')
-        except: d['key_skills'] = []
+        d['key_skills'] = skills_list(d.get('key_skills'))
 
         # Intro sent but no response
         if d.get('msg1_sent_at') and not d.get('wa_response'):
@@ -24877,8 +24929,7 @@ def get_submissions():
         results = []
         for r in rows:
             d = dict(r)
-            try: d['key_skills'] = json.loads(d.get('key_skills') or '[]')
-            except Exception: d['key_skills'] = []
+            d['key_skills'] = skills_list(d.get('key_skills'))
             try: d['custom_fields'] = json.loads(d.get('custom_fields') or '{}')
             except Exception: d['custom_fields'] = {}
             ex = _existing_candidate(conn, oid, d.get('email'), d.get('phone'))
@@ -26654,6 +26705,12 @@ def import_data():
 try:
     migrate_old()
     init_db()
+    try:                                   # list columns saved as plain text (bulk add)
+        _c = get_db()
+        try: _fix_candidate_list_cols(_c)
+        finally: _c.close()
+    except Exception as _e:
+        print('[startup] list-column repair skipped: %s' % _e)
     # ── Mount RecruitOS platform modules (CRM, etc.) as Flask blueprints ──
     try:
         import modules

@@ -8220,11 +8220,11 @@ function renderProfileDetail(c){
     var mroleT = (S.activeMandate && S.activeMandate.role) ? ' — '+S.activeMandate.role : '';
     document.title = c.name + mroleT + ' · HireLab';
   }
-  const skills=c.key_skills||[];
+  const skills=_arr(c.key_skills);
   const hasCv=!!(c.cv_path&&c.cv_path!=='');
   var fit=c.ai_score||0;
   var stageOptions = PIPELINE_STAGES.map(function(s){var sel=(s.id===c.stage)?' selected':'';return '<option value="'+esc(s.id)+'"'+sel+'>'+esc(stageLabel(s.id))+'</option>';}).join('');
-  var _stags=[]; try{_stags=JSON.parse(c.status_tags||'[]');}catch(e){_stags=[];}
+  var _stags=_arr(c.status_tags);
   S.statusTags=S.statusTags||{}; S.statusTags[c.id]=_stags;
 
   // ── Reusable section snippets ──────────────────────────────────────────
@@ -13157,6 +13157,16 @@ function toast(icon,msg){const el=document.getElementById('toast');document.getE
 
 // ── HELPERS ────────────────────────────────────────────────────────────────
 function v(id){return document.getElementById(id)?.value||'';}
+// A skills / tags value -> array of strings, whatever shape it arrived in (list,
+// JSON text or "a | b, c"). One record with plain-text skills used to throw in
+// the Talent results and the profile, leaving "Searching…" spinning (Dec 2026).
+function _arr(v){
+  if(Array.isArray(v)) return v.filter(function(x){ return x!=null && typeof x!=='object' && String(x).trim(); }).map(String);
+  if(v==null) return [];
+  if(typeof v==='string'){ var t=v.trim(); if(!t) return []; try{ var j=JSON.parse(t); if(j!==v) return _arr(j); }catch(e){}
+    return t.split(/\s*[|,;\n]\s*/).filter(function(x){ return x && !/https?:\/\/|www\./i.test(x); }); }
+  return [];
+}
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 function ini(name){return name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase()||'?';}
 function fmtDate(dt){if(!dt)return '';try{const d=new Date(dt);return d.toLocaleDateString('en-IN',{day:'numeric',month:'short'})+' &middot; '+d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});}catch{return dt;}}
@@ -13673,7 +13683,7 @@ function renderBulkReview() {
   addBtn.style.display = '';
 
   list.innerHTML = _bulkCandidates.map((c, i) => {
-    const skills = (c.key_skills || []).slice(0, 4).join(', ');
+    const skills = _arr(c.key_skills).slice(0, 4).join(', ');
     return '<div style="display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:0.5px solid #f0f0f0">'
       + '<input type="checkbox" id="bulk-chk-'+i+'" checked style="margin-top:3px;cursor:pointer;accent-color:#1D9E75;width:15px;height:15px;flex-shrink:0">'
       + '<div style="flex:1;min-width:0">'
@@ -14668,7 +14678,7 @@ async function searchCDB() {
     out += '</tr></thead><tbody>';
 
     cands.forEach(function(c, idx) {
-      var skills = (c.key_skills || []).slice(0, 3).join(' \u00b7 ');
+      var skills = _arr(c.key_skills).slice(0, 3).join(' \u00b7 ');
       out += '<tr style="border-bottom:1px solid #F1EFE9;cursor:pointer" title="Open full profile in a new window" onclick="openCandidateWindow('+c.id+')" onmouseover="this.style.background=\'#FAFAF9\'" onmouseout="this.style.background=\'#fff\'">';
       out += '<td style="padding:11px 14px"><div style="display:flex;align-items:center;gap:10px;min-width:0">' + avatarHtml(c.name, 30) + '<div style="min-width:0">';
       out += '<div style="font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(c.name || '') + '</div>';
@@ -15984,7 +15994,7 @@ async function renderResponses() {
     };
     var sc = statusColors[s.status] || '#6B675E';
     var scbg = statusBgs[s.status] || '#F4F2EC';
-    var skills = (s.key_skills || []).slice(0, 5).join(' \u00b7 ');
+    var skills = _arr(s.key_skills).slice(0, 5).join(' \u00b7 ');
     var date = s.created_at ? s.created_at.slice(0,10) : '';
 
     html += '<div style="background:#fff;border:1px solid var(--line);border-radius:13px;margin-bottom:10px;overflow:hidden;box-shadow:var(--shadow-sm)">';
@@ -17930,22 +17940,22 @@ function talentRow(c) {
   if(c.previous && full) rows.push(['Previous', hl(c.previous)]);
   if(c.qualification) rows.push(['Education', hl(c.qualification)]);
   if(c.preferred_location) rows.push(['Pref. locations', hl(c.preferred_location)]);
-  var _jl=function(v){ try{ var x=Array.isArray(v)?v:JSON.parse(v||'[]'); return Array.isArray(x)?x:[]; }catch(e){ return []; } };
+  var _jl=_arr;
   var prodH=_jl(c.product_handles), geoH=_jl(c.geography_tags);
   if(prodH.length) rows.push(['Product handling', prodH.slice(0,8).map(hl).join(' <i>|</i> ')]);
   if(geoH.length) rows.push(['Geography', geoH.slice(0,8).map(hl).join(' <i>|</i> ')]);
   if(c.profile && c.profile.items && c.profile.items.length)
     rows.push([c.profile.group, c.profile.items.map(function(it){ return '<span class="mu">'+esc(it[0])+':</span> '+hl(it[1]); }).join(' <i>|</i> ')]);
-  var n=full?14:8, sk=(c.key_skills||[]).slice();
+  var n=full?14:8, sk=_arr(c.key_skills);
   if(T.length) sk.sort(function(a,b){ var f=function(x){ return T.some(function(t){ return String(x).toLowerCase().indexOf(t.toLowerCase())>=0; }); }; return f(b)-f(a); });
   if(sk.length) rows.push(['Key skills', sk.slice(0,n).map(hl).join(' <i>|</i> ')+(sk.length>n?' <span class="mu">+'+(sk.length-n)+' more</span>':'')]);
-  var sec=[]; try{ sec=Array.isArray(c.secondary_skills)?c.secondary_skills:JSON.parse(c.secondary_skills||'[]'); }catch(e){ sec=[]; }
+  var sec=_arr(c.secondary_skills);
   if(full && sec.length) rows.push(['May also know', sec.slice(0,10).map(hl).join(' <i>|</i> ')+(sec.length>10?' <span class="mu">+'+(sec.length-10)+' more</span>':'')]);
   var sum=String(c.career_summary||'').replace(/\s+/g,' ').trim();
   if(full && sum) rows.push(['Summary', '<span class="tk-clamp" title="'+esc(sum)+'">'+hl(sum)+'</span>']);
   var job=(c.mandate_role && !c.central) ? esc(c.mandate_role)+(c.mandate_client?' <span class="mu">&middot; '+esc(c.mandate_client)+'</span>':'') : 'Central Database';
   var oj=(c.other_jobs||[]);
-  var tags=(c.status_tags||[]).slice(0,4).map(function(t){ return '<span class="tc-tag">'+esc(t)+'</span>'; }).join('');
+  var tags=_arr(c.status_tags).slice(0,4).map(function(t){ return '<span class="tc-tag">'+esc(t)+'</span>'; }).join('');
   var upd=c.update_submitted_at||c.updated_at||c.created_at;
   var nm=String(c.name||'?').trim(), ini=nm.split(/\s+/).map(function(w){ return w.charAt(0); }).slice(0,2).join('').toUpperCase();
   var head=[c.designation, c.industry_background].filter(Boolean).join(' | ');
