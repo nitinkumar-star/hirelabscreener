@@ -382,6 +382,10 @@ def run_migration(conn, cfg, *, commit):
         raise SystemExit(f'ID_OFFSET={offset} too small; max existing id is {hi}. '
                          f'Raise ID_OFFSET above {hi}.')
 
+    # Automatic safety backup before any write (commit runs only).
+    if commit:
+        report['backup_path'] = _safe_backup()
+
     conn.execute('PRAGMA foreign_keys=OFF')
     conn.execute('PRAGMA busy_timeout=60000')
     conn.execute('BEGIN IMMEDIATE')
@@ -574,6 +578,29 @@ def run_migration(conn, cfg, *, commit):
     return report
 
 
+def _safe_backup():
+    """Write a WAL-consistent snapshot of the live DB into the backups folder
+    before the migration touches anything. Aborts the whole run on failure."""
+    import sqlite3 as _sq
+    import datetime as _dt
+    os.makedirs(server.BAK_DIR, exist_ok=True)
+    stamp = _dt.datetime.now().strftime('%Y%m%d_%H%M%S')
+    dest = os.path.join(server.BAK_DIR, f'pre_elektra_backup_{stamp}.db')
+    try:
+        src = _sq.connect(server.DB_PATH, timeout=60)
+        dst = _sq.connect(dest)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+    except Exception as e:
+        raise SystemExit(f'Backup failed ({e}); aborting without any changes. '
+                         'Fix disk space / permissions and retry.')
+    print(f'[backup] safe copy written: {dest}')
+    return dest
+
+
 def _insert(conn, table, vals):
     cols = list(vals.keys())
     qs = ','.join('?' * len(cols))
@@ -643,6 +670,8 @@ def _print_report(rep):
     print(f"HireLab  company id : {rep['hirelab_company_id']}  ({rep['hirelab_name']})")
     print(f"ElektraJobs company : {rep['elektra_company_id']}  (plan=owner)")
     print(f"ElektraJobs admin   : {rep['elektra_admin_username']}  (role=admin)")
+    if rep.get('backup_path'):
+        print(f"Safety backup       : {rep['backup_path']}")
     print(f"ID offset           : {rep['offset']}  (max existing id was {rep['max_existing_id']})")
     print(f"Team members cloned : {rep['users_cloned']}  (usernames suffixed)")
     print(f"HireLab admins demoted to company-admin : {rep.get('hirelab_admins_demoted')}")
