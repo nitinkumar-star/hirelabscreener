@@ -149,6 +149,28 @@ def test_quote_check(srv):
     assert not quote_found('Led a 2 GW wind farm commissioning', RESUME)
 
 
+def test_blend_without_base_is_ai_review_only(srv):
+    # Match score n/a (base=None): the final is the AI review alone, not a 0
+    # blended at 65% that would wrongly read "Not Suitable".
+    from modules.job_profile import blend
+    r = blend(None, 'partial', 70, [])
+    assert r['base_used'] is False
+    assert r['score'] == r['judge_score']
+    assert r['verdict'] != 'Not Suitable'
+    assert r['formula'] == 'AI review only (match score not available)'
+    # A confident mismatch is still capped at 34 even with no match score.
+    r = blend(None, 'mismatch', 80, [])
+    assert r['score'] <= 34 and r['verdict'] == 'Not Suitable'
+
+
+def test_base_from_request(srv):
+    from modules.job_profile import base_from_request
+    assert base_from_request({'base_score': 0}) is None
+    assert base_from_request({'base_score': None}) is None
+    assert base_from_request({'base_score': 62, 'base_available': False}) is None
+    assert base_from_request({'base_score': '62'}) == 62.0
+
+
 # ── breakdown routes ─────────────────────────────────────────────────────
 def test_breakdown_generates_once_and_is_cached(srv, ds):
     c = cl(srv, ADMIN)

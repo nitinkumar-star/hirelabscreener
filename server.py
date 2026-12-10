@@ -7443,6 +7443,7 @@ def _extension_score_match():
     # ── Composite ─────────────────────────────────────────────────────────
     # A signal that could not be computed is dropped from the blend rather than
     # contributing a neutral 50, which would pull every score toward the middle.
+    base_available = embed_used or skills_defined
     if embed_used and skills_defined:
         base_final = semantic_pct * 0.6 + skill_pct * 0.4
     elif embed_used:
@@ -7457,7 +7458,13 @@ def _extension_score_match():
     # score. 35% is enough to pull an otherwise-strong false positive down into
     # "review", without letting one model override everything else.
     if judge.get('ran'):
-        final = round(base_final * 0.65 + judge['score'] * 0.35, 1)
+        if base_available:
+            final = round(base_final * 0.65 + judge['score'] * 0.35, 1)
+        else:
+            # No match score could be computed (semantic and skills both n/a).
+            # Blending base_final=0 at 65% would cap the score near 35 and wrongly
+            # mark a good candidate "Not Suitable" — so use the AI review alone.
+            final = round(judge['score'], 1)
         # A confident mismatch is a hard signal: cap the score so it cannot be
         # rescued by keyword stuffing.
         if judge['verdict'] == 'mismatch' and judge['confidence'] >= 60:
@@ -7492,6 +7499,11 @@ def _extension_score_match():
         'musthave_weight': float(W_MUST),
         'skill_pct': float(skill_pct) if skills_defined else None,
         'skills_defined': skills_defined,
+        # Whether a match score (semantic + skills) could be computed at all, and
+        # the value when it could. None here tells the AI-review blend to fall
+        # back to the AI review alone instead of treating a missing score as 0.
+        'base_available': base_available,
+        'base_score': float(base_final) if base_available else None,
         'boolean_query': bool_query,
         'using_boolean': using_boolean,
         'groups': groups_out,

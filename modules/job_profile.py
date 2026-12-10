@@ -316,12 +316,42 @@ def verdict_for(score):
     return 'Not Suitable', '#A32D2D'
 
 
+def base_from_request(d):
+    """The match score (semantic + skills) the extension sent, or None when it
+    is not available. None means "cannot be computed" — not zero — so blend()
+    must fall back to the AI review alone rather than blend a 0 at 65% weight.
+    None when: the extension says base_available is False; or base_score is
+    missing, null, not a number, or <= 0."""
+    if not isinstance(d, dict):
+        return None
+    if d.get('base_available') is False:
+        return None
+    if 'base_score' not in d or d.get('base_score') is None:
+        return None
+    try:
+        f = float(d['base_score'])
+    except (TypeError, ValueError):
+        return None
+    return f if f > 0 else None
+
+
 def blend(base, fit, conf, core_missing):
     """server.py's judge blend (65/35, confident mismatch capped at 34), plus:
-    a missing core requirement caps the score below Strong Match (74)."""
+    a missing core requirement caps the score below Strong Match (74).
+
+    base=None means the match score could not be computed (semantic and skills
+    both n/a). In that case the final is the AI review alone (100%), NOT
+    base*0.65 with base treated as 0 — that would cap every such candidate at
+    ~35 and wrongly mark them "Not Suitable". The caps below still apply."""
     b = FITS.get(fit, 60)
     judge = round(b * 0.7 + conf * 0.3 * (b / 90.0), 1)
-    final = round(float(base) * 0.65 + judge * 0.35, 1)
+    base_used = base is not None
+    if base_used:
+        final = round(float(base) * 0.65 + judge * 0.35, 1)
+        formula = '65% match score + 35% AI review'
+    else:
+        final = judge
+        formula = 'AI review only (match score not available)'
     caps = []
     if fit == 'mismatch' and conf >= 60 and final > 34.0:
         final = 34.0
@@ -330,7 +360,8 @@ def blend(base, fit, conf, core_missing):
         final = 74.0
         caps.append('Core requirement missing: ' + ', '.join(core_missing[:3]))
     v, c = verdict_for(final)
-    return {'score': final, 'judge_score': judge, 'verdict': v, 'verdict_color': c, 'caps': caps}
+    return {'score': final, 'judge_score': judge, 'verdict': v, 'verdict_color': c,
+            'caps': caps, 'base_used': base_used, 'formula': formula}
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -765,11 +796,8 @@ def _explain():
         out = {'ok': True, 'explanation': ex,
                'breakdown': prof, 'breakdown_status': got.get('status'), 'breakdown_stale': got.get('stale'),
                'mandate_id': mid}
-        if d.get('base_score') is not None:
-            try:
-                out['final'] = blend(float(d['base_score']), ex['fit'], ex['confidence'], ex['core_missing'])
-            except (TypeError, ValueError):
-                pass
+        if 'base_score' in d or 'base_available' in d:
+            out['final'] = blend(base_from_request(d), ex['fit'], ex['confidence'], ex['core_missing'])
         return jsonify(out)
     finally:
         conn.close()
@@ -907,11 +935,8 @@ def _explain_chat():
         ex = normalize_explanation(merged, prof, resume, prof_txt)
         out = {'ok': True, 'reply': _s(raw.get('reply'), 700) or 'OK.', 'agree': bool(raw.get('agree')),
                'changed': changed, 'explanation': ex, 'rule_added': '', 'rules': None}
-        if d.get('base_score') is not None:
-            try:
-                out['final'] = blend(float(d['base_score']), ex['fit'], ex['confidence'], ex['core_missing'])
-            except (TypeError, ValueError):
-                pass
+        if 'base_score' in d or 'base_available' in d:
+            out['final'] = blend(base_from_request(d), ex['fit'], ex['confidence'], ex['core_missing'])
         rule = _s(raw.get('rule'), 240)
         if rule and out['agree'] and not _is_freelancer():
             try:
