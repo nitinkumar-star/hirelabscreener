@@ -171,11 +171,20 @@ def _db(server):
     return c
 
 
+def _count_files(root):
+    n = 0
+    for _d, _subs, files in os.walk(root):
+        n += len(files)
+    return n
+
+
 def test_1_dry_run_writes_nothing(seeded):
     server, mig, cfg = seeded
     c0 = _db(server)
     before = c0.execute('SELECT COUNT(*) n FROM candidates').fetchone()['n']
     c0.close()
+    cv_before = _count_files(server.CV_DIR)
+    att_before = _count_files(server.EMAIL_ATTACH_DIR)
     conn = _db(server)
     rep = mig.run_migration(conn, cfg, commit=False)
     conn.close()
@@ -186,6 +195,10 @@ def test_1_dry_run_writes_nothing(seeded):
     # still the original owner, nothing demoted
     assert c1.execute('SELECT plan FROM companies WHERE id=?', (SRC,)).fetchone()['plan'] == 'owner'
     c1.close()
+    # The important fix: a dry run must NOT copy any file to disk.
+    assert _count_files(server.CV_DIR) == cv_before, 'dry run leaked CV files!'
+    assert _count_files(server.EMAIL_ATTACH_DIR) == att_before, 'dry run leaked attachment files!'
+    assert rep['_copied_paths'] == []
 
 
 def test_2_migration(seeded):
@@ -316,3 +329,40 @@ def test_2_migration(seeded):
     assert mig.verify(vc, cfg) == []
     vc.close()
     c.close()
+
+
+def test_3_cleanup_orphans(seeded):
+    """After a successful migration, --cleanup-orphans must remove only the
+    bare-uuid duplicate files that NO DB row references, and must keep both
+    real app files and the migration's referenced duplicates."""
+    server, mig, cfg = seeded
+
+    # A fake orphan (looks exactly like a migration copy, referenced by nobody).
+    orphan = os.path.join(server.CV_DIR, '0123456789abcdef0123456789abcdef.pdf')
+    with open(orphan, 'w') as f:
+        f.write('orphan-junk-should-be-deleted')
+
+    # A real app-named CV (underscore / 'c<id>_' prefix) — must NOT be touched
+    # even though no row references it.
+    realish = os.path.join(server.CV_DIR, 'c99_20261210120000.pdf')
+    with open(realish, 'w') as f:
+        f.write('real-named-keep-me')
+
+    # The migration's own duplicated CV (bare-uuid name) IS referenced by an
+    # ElektraJobs candidate row — must be KEPT.
+    conn = _db(server)
+    el_cv = conn.execute('SELECT cv_path FROM candidates WHERE id=?',
+                         (51 + OFFSET,)).fetchone()['cv_path']
+
+    # Preview changes nothing.
+    n, _b = mig.cleanup_orphans(conn, delete=False)
+    assert os.path.isfile(orphan), 'preview must not delete'
+    assert n >= 1
+
+    # Delete removes the orphan only.
+    n2, _b2 = mig.cleanup_orphans(conn, delete=True)
+    conn.close()
+    assert not os.path.isfile(orphan), 'orphan should be gone'
+    assert os.path.isfile(realish), 'real-named file must be kept'
+    assert os.path.isfile(os.path.join(server.CV_DIR, el_cv)), 'referenced dup must be kept'
+    assert n2 >= 1

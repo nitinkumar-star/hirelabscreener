@@ -63,6 +63,7 @@ Config (environment variables)
 
 import os
 import io
+import re
 import sys
 import json
 import uuid
@@ -107,7 +108,21 @@ def load_config():
         # unaffected either way.
         'set_own_name':  os.environ.get('ELEKTRA_SET_OWN_NAME', '1').strip().lower()
                          in ('1', 'true', 'yes', 'on'),
+        # Lite mode: skip the big, regenerable AI search indexes (vector blobs
+        # and inline candidate embeddings). Saves a lot of disk; ElektraJobs
+        # rebuilds them automatically. Set via --lite or ELEKTRA_LITE=1.
+        'lite':          os.environ.get('ELEKTRA_LITE', '').strip().lower()
+                         in ('1', 'true', 'yes', 'on'),
     }
+
+
+# Big, regenerable AI search indexes — skipped in --lite mode.
+VECTOR_TABLES = {'candidate_vectors', 'mandate_vectors', 'vec_chunks'}
+# Inline embedding columns blanked (per candidate) in --lite mode.
+EMBED_BLANK_COLS = {
+    'embedding': None, 'embedding_vec': None, 'embedding_text': None,
+    'embedded_at': None, 'embedding_status': '',
+}
 
 
 # Tables that are shared platform-wide (no tenant) — never cloned.
@@ -330,9 +345,20 @@ def unique_username(conn, base, taken):
 
 # ───────────────────────────── file copy ──────────────────────────────────
 
-def _dup_file(src_dir, dst_dir, stored, report, label):
+# A migration-made duplicate is named with a bare uuid4().hex (32 lowercase
+# hex chars) plus the original extension — NO underscore, no 'c<id>_' prefix.
+# Real app files never look like this: CVs are 'c<id>_<timestamp>.ext' and
+# e-mail attachments are '<uuid>_<filename>'. So this fingerprint uniquely
+# identifies this migration's own copies and is used by --cleanup-orphans.
+ORPHAN_RE = re.compile(r'^[0-9a-f]{32}(\.[^./\\]+)?$')
+
+
+def _dup_file(src_dir, dst_dir, stored, report, label, commit):
     """Copy src_dir/stored to a fresh name in dst_dir; return the new stored
-    value. On any problem keep the original value and note it."""
+    value. On a DRY RUN nothing is written to disk — we only predict the new
+    name so the (rolled-back) INSERT stays valid. On COMMIT every copied path
+    is recorded in report['_copied_paths'] so a later failure can delete them
+    instead of leaving orphans behind. On any problem keep the original."""
     if not stored:
         return stored
     try:
@@ -342,8 +368,14 @@ def _dup_file(src_dir, dst_dir, stored, report, label):
             return stored
         ext = os.path.splitext(str(stored))[1]
         new_name = f'{uuid.uuid4().hex}{ext}'
+        if not commit:
+            # Dry run: do NOT touch the disk. Just report that it would copy.
+            report['files_copied'] += 1
+            return new_name
         os.makedirs(dst_dir, exist_ok=True)
-        shutil.copyfile(src, os.path.join(dst_dir, new_name))
+        dest = os.path.join(dst_dir, new_name)
+        shutil.copyfile(src, dest)
+        report['_copied_paths'].append(dest)
         report['files_copied'] += 1
         return new_name
     except Exception as e:  # pragma: no cover - defensive
@@ -353,13 +385,35 @@ def _dup_file(src_dir, dst_dir, stored, report, label):
 
 # ───────────────────────────── migration ──────────────────────────────────
 
-def run_migration(conn, cfg, *, commit):
+def _cleanup_copied(report):
+    """Delete files this run copied to disk (used when a commit fails part-way,
+    so we never leave orphaned duplicates behind)."""
+    removed = 0
+    for p in report.get('_copied_paths', []):
+        try:
+            if os.path.isfile(p):
+                os.remove(p)
+                removed += 1
+        except Exception:
+            pass
+    if removed:
+        print(f'[rollback] removed {removed} partly-copied file(s) to avoid orphans.')
+    report['_copied_paths'] = []
+    return removed
+
+
+def run_migration(conn, cfg, *, commit, _report_sink=None):
     offset = cfg['offset']
     report = {
         'offset': offset, 'tables': {}, 'users_cloned': 0,
         'files_copied': 0, 'files_missing': [], 'files_error': [],
+        '_copied_paths': [],
         'skipped_billing': sorted(BILLING_TABLES), 'warnings': [],
     }
+    # Expose the report immediately so a caller can clean up copied files if we
+    # raise part-way through a commit.
+    if _report_sink is not None:
+        _report_sink['report'] = report
 
     # Idempotency guard: never run twice (that would create a second owner and
     # clone the already-cloned data).
@@ -483,6 +537,9 @@ def run_migration(conn, cfg, *, commit):
         if (t in GLOBAL_TABLES or t in BILLING_TABLES or t in SKIP_TABLES
                 or t in MAIL_SKIP_TABLES):
             continue
+        if cfg.get('lite') and t in VECTOR_TABLES:
+            report['tables'][t] = 0
+            continue
         colinfo = _cols(conn, t)
         colnames = [c[0] for c in colinfo]
         tcol = _tenant_col(colnames)
@@ -528,24 +585,28 @@ def run_migration(conn, cfg, *, commit):
                         vals[fcol] = blank
                 if str(vals.get('stage', '')).strip().lower() in PLACED_STAGES:
                     vals['stage'] = RESET_STAGE_TO
+                if cfg.get('lite'):
+                    for ecol, blank in EMBED_BLANK_COLS.items():
+                        if ecol in vals:
+                            vals[ecol] = blank
                 vals['cv_path'] = _dup_file(server.CV_DIR, server.CV_DIR,
                                             vals.get('cv_path'), report,
-                                            'candidate.cv_path')
+                                            'candidate.cv_path', commit)
             elif t == 'submissions':
                 vals['cv_path'] = _dup_file(server.CV_DIR, server.CV_DIR,
                                             vals.get('cv_path'), report,
-                                            'submission.cv_path')
+                                            'submission.cv_path', commit)
             elif t == 'crm_attachments':
                 vals['stored_name'] = _dup_file(server.CRM_FILES_DIR, server.CRM_FILES_DIR,
                                                 vals.get('stored_name'), report,
-                                                'crm_attachment.stored_name')
+                                                'crm_attachment.stored_name', commit)
             elif t == 'email_attachments':
                 # files live in EMAIL_ATTACH_DIR/<owner_id>/ — copy from the
                 # HireLab subdir into the new ElektraJobs owner subdir.
                 vals['path'] = _dup_file(
                     os.path.join(server.EMAIL_ATTACH_DIR, str(SRC)),
                     os.path.join(server.EMAIL_ATTACH_DIR, str(NEW_CID)),
-                    vals.get('path'), report, 'email_attachment.path')
+                    vals.get('path'), report, 'email_attachment.path', commit)
 
             _insert(conn, t, vals)
             n += 1
@@ -661,6 +722,87 @@ def verify(conn, cfg):
     return problems
 
 
+# ─────────────────────────── orphan cleanup ───────────────────────────────
+
+def _referenced_basenames(conn, queries):
+    """Collect basenames referenced by the given (sql) list; missing tables or
+    columns are ignored so this is safe across schema versions."""
+    names = set()
+    for sql in queries:
+        try:
+            for row in conn.execute(sql).fetchall():
+                v = row[0]
+                if v:
+                    names.add(os.path.basename(str(v)))
+        except Exception:
+            pass
+    return names
+
+
+def _human(n):
+    for unit in ('B', 'KB', 'MB', 'GB', 'TB'):
+        if n < 1024 or unit == 'TB':
+            return f'{n:.1f} {unit}'
+        n /= 1024
+
+
+def cleanup_orphans(conn, *, delete):
+    """Delete duplicate files left on disk by earlier (dry-run or failed)
+    migration runs. A file is removed ONLY when BOTH are true:
+      1. its name matches the migration's fingerprint (bare 32-hex + ext), and
+      2. it is referenced by no row in the database.
+    Real app files (CVs 'c<id>_<ts>.ext', attachments '<uuid>_<name>') never
+    match (1), so they are never touched. Dry-run by default."""
+    targets = [
+        ('CV files', getattr(server, 'CV_DIR', None),
+         _referenced_basenames(conn, [
+             'SELECT cv_path FROM candidates',
+             'SELECT cv_path FROM submissions'])),
+        ('CRM files', getattr(server, 'CRM_FILES_DIR', None),
+         _referenced_basenames(conn, [
+             'SELECT stored_name FROM crm_attachments'])),
+        ('e-mail attachments', getattr(server, 'EMAIL_ATTACH_DIR', None),
+         _referenced_basenames(conn, [
+             'SELECT path FROM email_attachments'])),
+    ]
+    grand_n = grand_bytes = 0
+    print('\n========== orphan-file cleanup ' +
+          ('(DELETING)' if delete else '(PREVIEW — nothing deleted)') +
+          ' ==========')
+    for label, root, referenced in targets:
+        if not root or not os.path.isdir(root):
+            print(f'  {label:20} (folder not present, skipped)')
+            continue
+        n = nbytes = 0
+        for dirpath, _dirs, files in os.walk(root):
+            for fn in files:
+                if not ORPHAN_RE.match(fn):
+                    continue               # not a migration duplicate
+                if fn in referenced:
+                    continue               # safety: still referenced somewhere
+                fp = os.path.join(dirpath, fn)
+                try:
+                    sz = os.path.getsize(fp)
+                except OSError:
+                    continue
+                n += 1
+                nbytes += sz
+                if delete:
+                    try:
+                        os.remove(fp)
+                    except OSError as e:
+                        print(f'    could not delete {fp}: {e}')
+        verb = 'deleted' if delete else 'would free'
+        print(f'  {label:20} {n:6} orphan file(s), {verb} {_human(nbytes)}')
+        grand_n += n
+        grand_bytes += nbytes
+    print(f'  {"TOTAL":20} {grand_n:6} file(s), {_human(grand_bytes)}')
+    if not delete and grand_n:
+        print('\n  Re-run with  --delete  to actually remove them.')
+    print()
+    return grand_n, grand_bytes
+
+
 # ─────────────────────────────── main ─────────────────────────────────────
 
 def _print_report(rep):
@@ -708,8 +850,31 @@ def main():
                     help='apply the migration (default is a dry run)')
     ap.add_argument('--verify-only', action='store_true',
                     help='only run the health/invariant checks on the DB')
+    ap.add_argument('--lite', action='store_true',
+                    help='skip big regenerable AI vectors/embeddings (saves disk)')
+    ap.add_argument('--cleanup-orphans', action='store_true',
+                    help='find/remove duplicate files left by earlier runs '
+                         '(preview unless --delete is also given)')
+    ap.add_argument('--delete', action='store_true',
+                    help='with --cleanup-orphans: actually delete the orphans')
     args = ap.parse_args()
     cfg = load_config()
+    if args.lite:
+        cfg['lite'] = True
+
+    # Quick disk-space heads-up (the clone roughly duplicates the data).
+    try:
+        import shutil as _sh
+        du = _sh.disk_usage(server.DATA_DIR)
+        dbsz = os.path.getsize(server.DB_PATH) if os.path.exists(server.DB_PATH) else 0
+        free_mb, db_mb = du.free // (1024*1024), dbsz // (1024*1024)
+        print(f'[disk] free {free_mb} MB on {server.DATA_DIR}; DB is {db_mb} MB.')
+        if dbsz and du.free < dbsz * 1.3:
+            print('[disk] WARNING: free space is tight for a full clone. '
+                  'Consider --lite, or grow the Render disk, or delete old '
+                  'files in /data/backups.')
+    except Exception:
+        pass
 
     # If applying and the admin login was not supplied via env vars, ask for it
     # interactively — so nothing long needs to be pasted into the shell.
@@ -733,6 +898,9 @@ def main():
             cfg['admin_email'] = input('Admin email (optional, seedha Enter dabao skip ke liye): ').strip().lower()
 
     conn = _conn()
+    if getattr(args, 'cleanup_orphans', False):
+        cleanup_orphans(conn, delete=args.delete)
+        return
     if args.verify_only:
         probs = verify(conn, cfg)
         if probs:
@@ -743,7 +911,37 @@ def main():
         print('VERIFY: all invariants hold ✔')
         return
 
-    rep = run_migration(conn, cfg, commit=args.commit)
+    import sqlite3 as _sq
+    _sink = {}
+    try:
+        rep = run_migration(conn, cfg, commit=args.commit, _report_sink=_sink)
+    except _sq.OperationalError as e:
+        if _sink.get('report'):
+            _cleanup_copied(_sink['report'])
+        try:
+            conn.execute('ROLLBACK')
+        except Exception:
+            pass
+        if 'full' in str(e).lower():
+            print('\n*** DISK FULL — nothing was changed (safe). ***')
+            print('The clone needs room for a copy of the data. Options:')
+            print('  1. First free the ~GBs already leaked by earlier runs:')
+            print('       python3 migrate_elektrajobs.py --cleanup-orphans          (preview)')
+            print('       python3 migrate_elektrajobs.py --cleanup-orphans --delete (apply)')
+            print('  2. Re-run with  --lite  (skips big AI vectors/embeddings,')
+            print('     which ElektraJobs rebuilds on its own).')
+            print('  3. Grow the Render disk (Settings -> Disk -> larger size).')
+            print('  4. Free space: delete old files in /data/backups.')
+            sys.exit(2)
+        raise
+    except Exception:
+        if _sink.get('report'):
+            _cleanup_copied(_sink['report'])
+        try:
+            conn.execute('ROLLBACK')
+        except Exception:
+            pass
+        raise
     _print_report(rep)
     if args.commit:
         probs = verify(_conn(), cfg)
