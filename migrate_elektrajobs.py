@@ -75,6 +75,9 @@ import contextlib
 # Import the app so we reuse its DB path, dirs, schema and helpers. Importing
 # builds/upgrades the schema for the configured DATA_DIR; it must NOT reach the
 # network, so neutralise SMTP/IMAP exactly like the test-suite does.
+# Never start the app's background worker threads inside the migration
+# process: they compete for the database lock and stall the clone.
+os.environ.setdefault('HIRELAB_NO_WORKERS', '1')
 with contextlib.redirect_stdout(io.StringIO()):
     import server  # noqa: E402
 
@@ -241,26 +244,34 @@ def _conn():
     return c
 
 
-def _read_conn():
-    """A SEPARATE connection used only to stream source rows, so the big
-    tables never have to be pulled into memory all at once (the box may have
-    only ~512 MB RAM). It reads the already-committed HireLab data; the write
-    transaction lives on the other connection."""
-    import sqlite3 as _sq
-    c = _sq.connect(server.DB_PATH, timeout=60)
-    c.row_factory = _sq.Row
-    return c
+# Rows are read a page at a time so a big table never sits in memory at once.
+READ_CHUNK = 500
 
 
-def _stream(rconn, sql, params=(), chunk=400):
-    """Yield rows from a query a chunk at a time (bounded memory)."""
-    cur = rconn.execute(sql, params)
+def _paged(conn, table, where, params=()):
+    """Yield the rows of `table` matching `where`, one page at a time, on the
+    SAME connection that does the writing.
+
+    The live database uses journal_mode=DELETE: a second, reading connection
+    would hold a shared lock that stops the writer from ever flushing its
+    pages — the clone then stalls ("database is locked") and its unflushed
+    pages pile up in RAM. Each page here is a complete, short query (no open
+    cursor while we insert), keyed on rowid, and bounded by the highest rowid
+    that existed before cloning started, so rows we insert are never re-read."""
+    hi = conn.execute(f'SELECT MAX(rowid) AS m FROM {table}').fetchone()['m']
+    if hi is None:
+        return
+    last = -(2 ** 63)
     while True:
-        batch = cur.fetchmany(chunk)
-        if not batch:
-            break
-        for row in batch:
+        rows = conn.execute(
+            f'SELECT rowid AS _mig_rid, * FROM {table} WHERE ({where}) '
+            f'AND rowid > ? AND rowid <= ? ORDER BY rowid LIMIT {int(READ_CHUNK)}',
+            (*params, last, hi)).fetchall()
+        if not rows:
+            return
+        for row in rows:
             yield row
+        last = rows[-1]['_mig_rid']
 
 
 def _cols(conn, table):
@@ -563,18 +574,23 @@ def run_migration(conn, cfg, *, commit, _report_sink=None):
         'candidate': src_candidate_ids, 'mandate': src_mandate_ids,
         'wa_conversation': src_conv_ids, 'bd_custom_field': src_bdfield_ids,
     }
+    # Keep the parent ids in temp tables so child tables can be filtered with a
+    # sub-select (a literal "IN (?,?,…)" breaks past SQLite's variable limit
+    # when a workspace has tens of thousands of candidates).
+    for pname, pids in parent_sets.items():
+        conn.execute(f'CREATE TEMP TABLE IF NOT EXISTS _mig_p_{pname} '
+                     '(id INTEGER PRIMARY KEY)')
+        conn.execute(f'DELETE FROM temp._mig_p_{pname}')
+        conn.executemany(f'INSERT OR IGNORE INTO temp._mig_p_{pname} (id) VALUES (?)',
+                         [(i,) for i in pids])
 
     # 6) Walk every table and clone the HireLab rows.
     all_tables = [r['name'] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
         if not r['name'].startswith('sqlite_')]
 
-    # Stream source rows through a second connection so a big table (emails,
-    # vectors…) is never loaded into memory all at once — important on a
-    # ~512 MB box where an all-at-once read would get the process OOM-killed.
-    rconn = _read_conn()
-    try:
-      for t in all_tables:
+    # Source rows are read page by page (see _paged) on this same connection.
+    for t in all_tables:
         if (t in GLOBAL_TABLES or t in BILLING_TABLES or t in SKIP_TABLES
                 or t in MAIL_SKIP_TABLES):
             continue
@@ -586,16 +602,14 @@ def run_migration(conn, cfg, *, commit, _report_sink=None):
         tcol = _tenant_col(colnames)
 
         if tcol:
-            rows = _stream(rconn, f'SELECT * FROM {t} WHERE {tcol}=?', (SRC,))
+            rows = _paged(conn, t, f'{tcol}=?', (SRC,))
         elif t in CHILD_OF:
             key, parent = CHILD_OF[t]
             ids = parent_sets.get(parent, set())
             if not ids:
                 report['tables'][t] = 0
                 continue
-            qs = ','.join('?' * len(ids))
-            rows = _stream(rconn,
-                f'SELECT * FROM {t} WHERE {key} IN ({qs})', tuple(ids))
+            rows = _paged(conn, t, f'{key} IN (SELECT id FROM temp._mig_p_{parent})')
         else:
             # Tenant-less, not a known child, not global — skip and flag.
             report['warnings'].append(f'skipped unmapped tenant-less table: {t}')
@@ -653,8 +667,6 @@ def run_migration(conn, cfg, *, commit, _report_sink=None):
             _insert(conn, t, vals)
             n += 1
         report['tables'][t] = n
-    finally:
-        rconn.close()
 
     # 6b) Give ElektraJobs its own agency name in outgoing e-mails (the app's
     #     product branding stays "HireLab" regardless). On by default.
@@ -847,6 +859,80 @@ def cleanup_orphans(conn, *, delete):
     return grand_n, grand_bytes
 
 
+# ──────────────────────────── boot-time run ───────────────────────────────
+
+def _env_on(name, default):
+    v = os.environ.get(name, default).strip().lower()
+    return v in ('1', 'true', 'yes', 'on')
+
+
+def _prune_old_migration_backups():
+    """Delete safety copies left by earlier attempts that never committed.
+    Only called when ElektraJobs does not exist yet, i.e. the database is
+    still exactly what those copies hold; a fresh copy is taken right after."""
+    freed = 0
+    try:
+        for fn in os.listdir(server.BAK_DIR):
+            if fn.startswith('pre_elektra_backup_') and fn.endswith('.db'):
+                p = os.path.join(server.BAK_DIR, fn)
+                try:
+                    freed += os.path.getsize(p)
+                    os.remove(p)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    if freed:
+        print(f'[boot-migrate] removed old migration safety copies ({_human(freed)}).')
+
+
+def _boot_run(cfg):
+    """Non-interactive run used at server boot, before the web app starts, so
+    nothing else touches the database. Never raises: returns an exit code."""
+    cfg['share_files'] = _env_on('ELEKTRA_SHARE_FILES', '1')
+    cfg['lite'] = _env_on('ELEKTRA_LITE', '1')
+    conn = _conn()
+    if conn.execute('SELECT 1 FROM companies WHERE name=?',
+                    (cfg['company_name'],)).fetchone():
+        print('[boot-migrate] ElektraJobs already exists — nothing to do. '
+              'You can remove ELEKTRA_MIGRATE_ON_BOOT now.')
+        return 0
+    if not cfg['admin_username'] or len(cfg['admin_password']) < 8:
+        print('[boot-migrate] ELEKTRA_ADMIN_USERNAME and ELEKTRA_ADMIN_PASSWORD '
+              '(8+ characters) must be set — skipped, nothing changed.')
+        return 3
+    _prune_old_migration_backups()
+    du = shutil.disk_usage(server.DATA_DIR)
+    dbsz = os.path.getsize(server.DB_PATH)
+    need = int(dbsz * 2.3) + 50 * 1024 * 1024
+    print(f'[boot-migrate] disk: {_human(du.free)} free, DB {_human(dbsz)}, '
+          f'need about {_human(need)}; share_files={cfg["share_files"]} lite={cfg["lite"]}')
+    if du.free < need:
+        print('[boot-migrate] not enough free disk — skipped, nothing changed.')
+        return 4
+    sink = {}
+    try:
+        rep = run_migration(conn, cfg, commit=True, _report_sink=sink)
+    except BaseException as e:  # incl. SystemExit from the guards
+        if sink.get('report'):
+            _cleanup_copied(sink['report'])
+        try:
+            conn.execute('ROLLBACK')
+        except Exception:
+            pass
+        print(f'[boot-migrate] FAILED — nothing was changed: {e!r}')
+        return 2
+    _print_report(rep)
+    probs = verify(_conn(), cfg)
+    if probs:
+        print('[boot-migrate] VERIFY after commit: problems found:')
+        for p in probs:
+            print('  -', p)
+        return 1
+    print('[boot-migrate] SUCCESS — VERIFY after commit: all invariants hold ✔')
+    return 0
+
+
 # ─────────────────────────────── main ─────────────────────────────────────
 
 def _print_report(rep):
@@ -907,12 +993,18 @@ def main():
                          '(preview unless --delete is also given)')
     ap.add_argument('--delete', action='store_true',
                     help='with --cleanup-orphans: actually delete the orphans')
+    ap.add_argument('--boot', action='store_true',
+                    help='non-interactive one-time run before the web server '
+                         'starts (used by boot_migrate.py); reads the admin '
+                         'login from ELEKTRA_ADMIN_* env vars')
     args = ap.parse_args()
     cfg = load_config()
     if args.lite:
         cfg['lite'] = True
     if getattr(args, 'share_files', False):
         cfg['share_files'] = True
+    if args.boot:
+        sys.exit(_boot_run(cfg))
 
     # Quick disk-space heads-up (the clone roughly duplicates the data).
     try:

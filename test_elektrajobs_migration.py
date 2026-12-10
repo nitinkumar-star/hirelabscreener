@@ -33,6 +33,8 @@ def seeded():
     with contextlib.redirect_stdout(io.StringIO()):
         import server
     import migrate_elektrajobs as mig
+    # Read one row per page so the page-by-page reader is exercised fully.
+    mig.READ_CHUNK = 1
 
     conn = server.get_db()
     conn.execute('PRAGMA busy_timeout=60000')
@@ -199,6 +201,17 @@ def test_1_dry_run_writes_nothing(seeded):
     assert _count_files(server.CV_DIR) == cv_before, 'dry run leaked CV files!'
     assert _count_files(server.EMAIL_ATTACH_DIR) == att_before, 'dry run leaked attachment files!'
     assert rep['_copied_paths'] == []
+
+
+def test_1b_boot_needs_credentials(seeded):
+    """--boot without an admin password changes nothing and says why."""
+    server, mig, cfg = seeded
+    bad = dict(cfg, admin_password='')
+    assert mig._boot_run(bad) == 3
+    c = _db(server)
+    assert c.execute("SELECT COUNT(*) n FROM companies WHERE name='ElektraJobs'").fetchone()['n'] == 0
+    assert c.execute('SELECT plan FROM companies WHERE id=?', (SRC,)).fetchone()['plan'] == 'owner'
+    c.close()
 
 
 def test_2_migration(seeded):
@@ -396,3 +409,29 @@ def test_3_cleanup_orphans(seeded):
     assert os.path.isfile(realish), 'real-named file must be kept'
     assert os.path.isfile(os.path.join(server.CV_DIR, el_cv)), 'referenced dup must be kept'
     assert n2 >= 1
+
+
+def test_5_boot_already_applied_is_noop(seeded):
+    """After the migration, a boot run (env still set) does nothing."""
+    server, mig, cfg = seeded
+    c = _db(server)
+    n_before = c.execute('SELECT COUNT(*) n FROM companies').fetchone()['n']
+    c.close()
+    assert mig._boot_run(dict(cfg)) == 0
+    c = _db(server)
+    assert c.execute('SELECT COUNT(*) n FROM companies').fetchone()['n'] == n_before
+    c.close()
+
+
+def test_6_gunicorn_hook_is_noop_when_off(monkeypatch):
+    """The gunicorn start-up hook does nothing unless explicitly switched on."""
+    import importlib.util
+    import boot_migrate
+    monkeypatch.delenv('ELEKTRA_MIGRATE_ON_BOOT', raising=False)
+    assert boot_migrate.enabled() is False
+    assert boot_migrate.run() is None
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = importlib.util.spec_from_file_location('gconf', os.path.join(here, 'gunicorn.conf.py'))
+    gconf = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gconf)
+    gconf.on_starting(None)   # must not raise
