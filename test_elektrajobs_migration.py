@@ -331,6 +331,36 @@ def test_2_migration(seeded):
     c.close()
 
 
+def test_4_share_files_mode(seeded):
+    """In share mode _dup_file copies nothing and the row keeps the original
+    file name (both tenants point at the same physical file)."""
+    server, mig, cfg = seeded
+    os.makedirs(server.CV_DIR, exist_ok=True)
+    src = os.path.join(server.CV_DIR, 'shareme.pdf')
+    with open(src, 'w') as f:
+        f.write('original')
+    before = _count_files(server.CV_DIR)
+
+    rep = {'files_copied': 0, 'files_shared': 0, 'files_missing': [],
+           'files_error': [], '_copied_paths': []}
+    # share=True → keep original name, write nothing new.
+    out = mig._dup_file(server.CV_DIR, server.CV_DIR, 'shareme.pdf', rep,
+                        'candidate.cv_path', True, share=True)
+    assert out == 'shareme.pdf'
+    assert rep['files_shared'] == 1 and rep['files_copied'] == 0
+    assert _count_files(server.CV_DIR) == before, 'share mode must not copy'
+
+    # share=False + commit → a real new copy is made and tracked.
+    out2 = mig._dup_file(server.CV_DIR, server.CV_DIR, 'shareme.pdf', rep,
+                         'candidate.cv_path', True, share=False)
+    assert out2 != 'shareme.pdf'
+    assert rep['files_copied'] == 1 and len(rep['_copied_paths']) == 1
+    assert os.path.isfile(os.path.join(server.CV_DIR, out2))
+    # cleanup what this test created
+    os.remove(os.path.join(server.CV_DIR, out2))
+    os.remove(src)
+
+
 def test_3_cleanup_orphans(seeded):
     """After a successful migration, --cleanup-orphans must remove only the
     bare-uuid duplicate files that NO DB row references, and must keep both
