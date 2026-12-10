@@ -711,6 +711,27 @@ def main():
     args = ap.parse_args()
     cfg = load_config()
 
+    # If applying and the admin login was not supplied via env vars, ask for it
+    # interactively — so nothing long needs to be pasted into the shell.
+    if args.commit and not args.verify_only:
+        if not cfg['admin_username']:
+            cfg['admin_username'] = input(
+                'ElektraJobs super-admin username banao (e.g. elektra_admin): ').strip().lower()
+        if len(cfg['admin_password']) < 8:
+            import getpass
+            while True:
+                pw = getpass.getpass('Password banao (min 8 chars, type karo — screen pe nahi dikhega): ')
+                pw2 = getpass.getpass('Password dubara: ')
+                if pw != pw2:
+                    print('  dono password alag hain, phir se.')
+                elif len(pw) < 8:
+                    print('  kam se kam 8 characters chahiye.')
+                else:
+                    cfg['admin_password'] = pw
+                    break
+        if not cfg['admin_email']:
+            cfg['admin_email'] = input('Admin email (optional, seedha Enter dabao skip ke liye): ').strip().lower()
+
     conn = _conn()
     if args.verify_only:
         probs = verify(conn, cfg)
