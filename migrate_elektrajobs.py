@@ -107,7 +107,21 @@ def load_config():
         # unaffected either way.
         'set_own_name':  os.environ.get('ELEKTRA_SET_OWN_NAME', '1').strip().lower()
                          in ('1', 'true', 'yes', 'on'),
+        # Lite mode: skip the big, regenerable AI search indexes (vector blobs
+        # and inline candidate embeddings). Saves a lot of disk; ElektraJobs
+        # rebuilds them automatically. Set via --lite or ELEKTRA_LITE=1.
+        'lite':          os.environ.get('ELEKTRA_LITE', '').strip().lower()
+                         in ('1', 'true', 'yes', 'on'),
     }
+
+
+# Big, regenerable AI search indexes — skipped in --lite mode.
+VECTOR_TABLES = {'candidate_vectors', 'mandate_vectors', 'vec_chunks'}
+# Inline embedding columns blanked (per candidate) in --lite mode.
+EMBED_BLANK_COLS = {
+    'embedding': None, 'embedding_vec': None, 'embedding_text': None,
+    'embedded_at': None, 'embedding_status': '',
+}
 
 
 # Tables that are shared platform-wide (no tenant) — never cloned.
@@ -483,6 +497,9 @@ def run_migration(conn, cfg, *, commit):
         if (t in GLOBAL_TABLES or t in BILLING_TABLES or t in SKIP_TABLES
                 or t in MAIL_SKIP_TABLES):
             continue
+        if cfg.get('lite') and t in VECTOR_TABLES:
+            report['tables'][t] = 0
+            continue
         colinfo = _cols(conn, t)
         colnames = [c[0] for c in colinfo]
         tcol = _tenant_col(colnames)
@@ -528,6 +545,10 @@ def run_migration(conn, cfg, *, commit):
                         vals[fcol] = blank
                 if str(vals.get('stage', '')).strip().lower() in PLACED_STAGES:
                     vals['stage'] = RESET_STAGE_TO
+                if cfg.get('lite'):
+                    for ecol, blank in EMBED_BLANK_COLS.items():
+                        if ecol in vals:
+                            vals[ecol] = blank
                 vals['cv_path'] = _dup_file(server.CV_DIR, server.CV_DIR,
                                             vals.get('cv_path'), report,
                                             'candidate.cv_path')
@@ -708,8 +729,26 @@ def main():
                     help='apply the migration (default is a dry run)')
     ap.add_argument('--verify-only', action='store_true',
                     help='only run the health/invariant checks on the DB')
+    ap.add_argument('--lite', action='store_true',
+                    help='skip big regenerable AI vectors/embeddings (saves disk)')
     args = ap.parse_args()
     cfg = load_config()
+    if args.lite:
+        cfg['lite'] = True
+
+    # Quick disk-space heads-up (the clone roughly duplicates the data).
+    try:
+        import shutil as _sh
+        du = _sh.disk_usage(server.DATA_DIR)
+        dbsz = os.path.getsize(server.DB_PATH) if os.path.exists(server.DB_PATH) else 0
+        free_mb, db_mb = du.free // (1024*1024), dbsz // (1024*1024)
+        print(f'[disk] free {free_mb} MB on {server.DATA_DIR}; DB is {db_mb} MB.')
+        if dbsz and du.free < dbsz * 1.3:
+            print('[disk] WARNING: free space is tight for a full clone. '
+                  'Consider --lite, or grow the Render disk, or delete old '
+                  'files in /data/backups.')
+    except Exception:
+        pass
 
     # If applying and the admin login was not supplied via env vars, ask for it
     # interactively — so nothing long needs to be pasted into the shell.
@@ -743,7 +782,19 @@ def main():
         print('VERIFY: all invariants hold ✔')
         return
 
-    rep = run_migration(conn, cfg, commit=args.commit)
+    import sqlite3 as _sq
+    try:
+        rep = run_migration(conn, cfg, commit=args.commit)
+    except _sq.OperationalError as e:
+        if 'full' in str(e).lower():
+            print('\n*** DISK FULL — nothing was changed (safe). ***')
+            print('The clone needs room for a copy of the data. Options:')
+            print('  1. Re-run with  --lite  (skips big AI vectors/embeddings,')
+            print('     which ElektraJobs rebuilds on its own).')
+            print('  2. Grow the Render disk (Settings -> Disk -> larger size).')
+            print('  3. Free space: delete old files in /data/backups.')
+            sys.exit(2)
+        raise
     _print_report(rep)
     if args.commit:
         probs = verify(_conn(), cfg)
