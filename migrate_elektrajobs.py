@@ -241,6 +241,28 @@ def _conn():
     return c
 
 
+def _read_conn():
+    """A SEPARATE connection used only to stream source rows, so the big
+    tables never have to be pulled into memory all at once (the box may have
+    only ~512 MB RAM). It reads the already-committed HireLab data; the write
+    transaction lives on the other connection."""
+    import sqlite3 as _sq
+    c = _sq.connect(server.DB_PATH, timeout=60)
+    c.row_factory = _sq.Row
+    return c
+
+
+def _stream(rconn, sql, params=(), chunk=400):
+    """Yield rows from a query a chunk at a time (bounded memory)."""
+    cur = rconn.execute(sql, params)
+    while True:
+        batch = cur.fetchmany(chunk)
+        if not batch:
+            break
+        for row in batch:
+            yield row
+
+
 def _cols(conn, table):
     """Return [(name, type, pk_order)] for a table."""
     return [(r['name'], (r['type'] or '').upper(), r['pk'])
@@ -547,7 +569,12 @@ def run_migration(conn, cfg, *, commit, _report_sink=None):
         "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
         if not r['name'].startswith('sqlite_')]
 
-    for t in all_tables:
+    # Stream source rows through a second connection so a big table (emails,
+    # vectors…) is never loaded into memory all at once — important on a
+    # ~512 MB box where an all-at-once read would get the process OOM-killed.
+    rconn = _read_conn()
+    try:
+      for t in all_tables:
         if (t in GLOBAL_TABLES or t in BILLING_TABLES or t in SKIP_TABLES
                 or t in MAIL_SKIP_TABLES):
             continue
@@ -559,7 +586,7 @@ def run_migration(conn, cfg, *, commit, _report_sink=None):
         tcol = _tenant_col(colnames)
 
         if tcol:
-            rows = conn.execute(f'SELECT * FROM {t} WHERE {tcol}=?', (SRC,)).fetchall()
+            rows = _stream(rconn, f'SELECT * FROM {t} WHERE {tcol}=?', (SRC,))
         elif t in CHILD_OF:
             key, parent = CHILD_OF[t]
             ids = parent_sets.get(parent, set())
@@ -567,8 +594,8 @@ def run_migration(conn, cfg, *, commit, _report_sink=None):
                 report['tables'][t] = 0
                 continue
             qs = ','.join('?' * len(ids))
-            rows = conn.execute(
-                f'SELECT * FROM {t} WHERE {key} IN ({qs})', tuple(ids)).fetchall()
+            rows = _stream(rconn,
+                f'SELECT * FROM {t} WHERE {key} IN ({qs})', tuple(ids))
         else:
             # Tenant-less, not a known child, not global — skip and flag.
             report['warnings'].append(f'skipped unmapped tenant-less table: {t}')
@@ -626,6 +653,8 @@ def run_migration(conn, cfg, *, commit, _report_sink=None):
             _insert(conn, t, vals)
             n += 1
         report['tables'][t] = n
+    finally:
+        rconn.close()
 
     # 6b) Give ElektraJobs its own agency name in outgoing e-mails (the app's
     #     product branding stays "HireLab" regardless). On by default.
