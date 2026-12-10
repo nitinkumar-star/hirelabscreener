@@ -113,6 +113,13 @@ def load_config():
         # rebuilds them automatically. Set via --lite or ELEKTRA_LITE=1.
         'lite':          os.environ.get('ELEKTRA_LITE', '').strip().lower()
                          in ('1', 'true', 'yes', 'on'),
+        # Share-files mode: do NOT duplicate CV / attachment files on disk —
+        # the ElektraJobs rows reference the very same physical files as
+        # HireLab. Both tenants belong to the same owner, so this is safe and
+        # avoids needing ~3 GB of extra disk. Set via --share-files or
+        # ELEKTRA_SHARE_FILES=1.
+        'share_files':   os.environ.get('ELEKTRA_SHARE_FILES', '').strip().lower()
+                         in ('1', 'true', 'yes', 'on'),
     }
 
 
@@ -353,13 +360,19 @@ def unique_username(conn, base, taken):
 ORPHAN_RE = re.compile(r'^[0-9a-f]{32}(\.[^./\\]+)?$')
 
 
-def _dup_file(src_dir, dst_dir, stored, report, label, commit):
+def _dup_file(src_dir, dst_dir, stored, report, label, commit, share=False):
     """Copy src_dir/stored to a fresh name in dst_dir; return the new stored
     value. On a DRY RUN nothing is written to disk — we only predict the new
     name so the (rolled-back) INSERT stays valid. On COMMIT every copied path
     is recorded in report['_copied_paths'] so a later failure can delete them
-    instead of leaving orphans behind. On any problem keep the original."""
+    instead of leaving orphans behind. On any problem keep the original.
+
+    In SHARE mode nothing is copied at all: the cloned row keeps the original
+    stored value, so both tenants point at the same physical file."""
     if not stored:
+        return stored
+    if share:
+        report['files_shared'] += 1
         return stored
     try:
         src = os.path.join(src_dir, os.path.basename(str(stored)))
@@ -404,9 +417,10 @@ def _cleanup_copied(report):
 
 def run_migration(conn, cfg, *, commit, _report_sink=None):
     offset = cfg['offset']
+    share = bool(cfg.get('share_files'))
     report = {
         'offset': offset, 'tables': {}, 'users_cloned': 0,
-        'files_copied': 0, 'files_missing': [], 'files_error': [],
+        'files_copied': 0, 'files_shared': 0, 'files_missing': [], 'files_error': [],
         '_copied_paths': [],
         'skipped_billing': sorted(BILLING_TABLES), 'warnings': [],
     }
@@ -591,22 +605,23 @@ def run_migration(conn, cfg, *, commit, _report_sink=None):
                             vals[ecol] = blank
                 vals['cv_path'] = _dup_file(server.CV_DIR, server.CV_DIR,
                                             vals.get('cv_path'), report,
-                                            'candidate.cv_path', commit)
+                                            'candidate.cv_path', commit, share)
             elif t == 'submissions':
                 vals['cv_path'] = _dup_file(server.CV_DIR, server.CV_DIR,
                                             vals.get('cv_path'), report,
-                                            'submission.cv_path', commit)
+                                            'submission.cv_path', commit, share)
             elif t == 'crm_attachments':
                 vals['stored_name'] = _dup_file(server.CRM_FILES_DIR, server.CRM_FILES_DIR,
                                                 vals.get('stored_name'), report,
-                                                'crm_attachment.stored_name', commit)
+                                                'crm_attachment.stored_name', commit, share)
             elif t == 'email_attachments':
                 # files live in EMAIL_ATTACH_DIR/<owner_id>/ — copy from the
-                # HireLab subdir into the new ElektraJobs owner subdir.
+                # HireLab subdir into the new ElektraJobs owner subdir. In share
+                # mode the row keeps the original path (same physical file).
                 vals['path'] = _dup_file(
                     os.path.join(server.EMAIL_ATTACH_DIR, str(SRC)),
                     os.path.join(server.EMAIL_ATTACH_DIR, str(NEW_CID)),
-                    vals.get('path'), report, 'email_attachment.path', commit)
+                    vals.get('path'), report, 'email_attachment.path', commit, share)
 
             _insert(conn, t, vals)
             n += 1
@@ -819,6 +834,9 @@ def _print_report(rep):
     print(f"HireLab admins demoted to company-admin : {rep.get('hirelab_admins_demoted')}")
     print(f"HireLab settings materialised           : {rep.get('hirelab_settings_materialised')}")
     print(f"CV / attachment files copied            : {rep['files_copied']}")
+    if rep.get('files_shared'):
+        print(f"CV / attachment files SHARED (not copied): {rep['files_shared']}  "
+              "(ElektraJobs points at HireLab's files)")
     print(f"Billing tables excluded                 : {', '.join(rep['skipped_billing'])}")
     rows = sorted(rep['tables'].items(), key=lambda kv: (-kv[1], kv[0]))
     total = sum(rep['tables'].values())
@@ -852,6 +870,9 @@ def main():
                     help='only run the health/invariant checks on the DB')
     ap.add_argument('--lite', action='store_true',
                     help='skip big regenerable AI vectors/embeddings (saves disk)')
+    ap.add_argument('--share-files', action='store_true',
+                    help='do NOT duplicate CV/attachment files; ElektraJobs '
+                         'shares HireLab\'s files (saves ~GBs of disk)')
     ap.add_argument('--cleanup-orphans', action='store_true',
                     help='find/remove duplicate files left by earlier runs '
                          '(preview unless --delete is also given)')
@@ -861,6 +882,8 @@ def main():
     cfg = load_config()
     if args.lite:
         cfg['lite'] = True
+    if getattr(args, 'share_files', False):
+        cfg['share_files'] = True
 
     # Quick disk-space heads-up (the clone roughly duplicates the data).
     try:
@@ -868,11 +891,12 @@ def main():
         du = _sh.disk_usage(server.DATA_DIR)
         dbsz = os.path.getsize(server.DB_PATH) if os.path.exists(server.DB_PATH) else 0
         free_mb, db_mb = du.free // (1024*1024), dbsz // (1024*1024)
-        print(f'[disk] free {free_mb} MB on {server.DATA_DIR}; DB is {db_mb} MB.')
-        if dbsz and du.free < dbsz * 1.3:
+        print(f'[disk] free {free_mb} MB on {server.DATA_DIR}; DB is {db_mb} MB.'
+              + ('  [share-files mode: no file duplication]' if cfg.get('share_files') else ''))
+        if dbsz and du.free < dbsz * 1.3 and not cfg.get('share_files'):
             print('[disk] WARNING: free space is tight for a full clone. '
-                  'Consider --lite, or grow the Render disk, or delete old '
-                  'files in /data/backups.')
+                  'Consider --share-files (no file copies) or --lite, grow the '
+                  'Render disk, or delete old files in /data/backups.')
     except Exception:
         pass
 
