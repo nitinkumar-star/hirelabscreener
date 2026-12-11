@@ -82,7 +82,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.2.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.3.0"}
 
 
 # ── ATS client (holds a session cookie, re-logins on expiry) ────────────────
@@ -298,6 +298,27 @@ def tool_add_candidate(mandate_id: int, name: str, company: str = "", designatio
         "email": email, "key_skills": key_skills,
     }]}
     return ats.post(f"/api/mandates/{int(mandate_id)}/candidates/bulk", payload)
+
+
+def tool_create_mandate(role: str, client: str = "", location: str = "", jd: str = "",
+                        ctc_min: float = 0, ctc_max: float = 0, exp_min: float = 0, exp_max: float = 0,
+                        headcount: int = 1, crm_client_id: int = 0,
+                        must_have_skills: list = None, good_to_have_skills: list = None,
+                        division: str = "", department_id: int = 0, hiring_manager_id: int = 0):
+    """Open a new job (mandate) through the ATS's own POST /api/mandates, so its rules apply:
+    agency -> client must already be in Clients (CRM); corporate -> department is required."""
+    payload = {
+        "client": client, "role": role, "location": location, "jd": jd, "division": division,
+        "ctc_min": ctc_min or 0, "ctc_max": ctc_max or 0,
+        "exp_min": exp_min or 0, "exp_max": exp_max or 0,
+        "headcount": headcount or 1,
+        "must_have_skills": must_have_skills or [], "good_to_have_skills": good_to_have_skills or [],
+    }
+    for k, v in (("crm_client_id", crm_client_id), ("department_id", department_id),
+                 ("hiring_manager_id", hiring_manager_id)):
+        if v:
+            payload[k] = int(v)
+    return ats.post("/api/mandates", payload)
 
 
 def tool_move_candidate_stage(candidate_id: int, stage: str):
@@ -616,6 +637,41 @@ TOOLS = [
 
     # ── WRITE / ACTION TOOLS (only listed when MCP_ALLOW_WRITES is on) ────────
     {
+        "name": "create_mandate",
+        "description": ("Create a NEW job / mandate (opening). BEFORE calling, show the user the details "
+                        "(client, role, location, CTC, experience, headcount, skills) and get an explicit yes; "
+                        "also check list_mandates so you don't create a duplicate. "
+                        "Agency workspace: 'client' is required and must already exist in Clients (CRM), "
+                        "spelled exactly as there (or pass crm_client_id). If the ATS says the client is not in "
+                        "the CRM, do NOT retry with other spellings: tell the user to add the client in "
+                        "Clients (CRM) first. Corporate workspace: no client; department_id is required "
+                        "(find it with ats_read path '/api/departments'), and the job opens as 'pending' "
+                        "approval. Source: POST /api/mandates."),
+        "handler": tool_create_mandate, "write": True,
+        "annotations": {"title": "Create mandate", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "role": {"type": "string", "description": "Job title, e.g. 'Senior Design Engineer'."},
+                "client": {"type": "string", "description": "Agency only: client name exactly as in Clients (CRM)."},
+                "crm_client_id": {"type": "integer", "description": "Agency only, optional: CRM client id (wins over the name)."},
+                "department_id": {"type": "integer", "description": "Corporate only, required there: department id from /api/departments."},
+                "hiring_manager_id": {"type": "integer", "description": "Corporate only, optional: hiring manager's user id."},
+                "location": {"type": "string"},
+                "jd": {"type": "string", "description": "Job description text."},
+                "ctc_min": {"type": "number", "description": "Lakhs per annum."},
+                "ctc_max": {"type": "number", "description": "Lakhs per annum."},
+                "exp_min": {"type": "number", "description": "Years."},
+                "exp_max": {"type": "number", "description": "Years."},
+                "headcount": {"type": "integer", "default": 1},
+                "must_have_skills": {"type": "array", "items": {"type": "string"}},
+                "good_to_have_skills": {"type": "array", "items": {"type": "string"}},
+                "division": {"type": "string"},
+            },
+            "required": ["role"],
+        },
+    },
+    {
         "name": "add_candidate",
         "description": ("Add a NEW candidate to a mandate's pipeline. Use after confirming the mandate id "
                         "with list_mandates. Source: POST /api/mandates/<mandate_id>/candidates/bulk."),
@@ -873,7 +929,7 @@ def _handle_rpc(msg):
             "capabilities": {"tools": {}},
             "serverInfo": SERVER_INFO,
             "instructions": ("HireLab Screener ATS (a recruitment agency's system). For candidates, jobs and pipelines use "
-                             "the specific tools; get_candidate_cv reads a candidate's CV for analysis. For ANYTHING else (invoices, GST, expenses, profit, clients, BD, e-mails, "
+                             "the specific tools (create_mandate opens a new job); get_candidate_cv reads a candidate's CV for analysis. For ANYTHING else (invoices, GST, expenses, profit, clients, BD, e-mails, "
                              "tasks, interviews, team chat, talent pool, reports, recruiters' activity ...) call ats_catalog "
                              "with a keyword to find the route, then ats_read to get the data." + _memory_instructions()),
         })
@@ -914,9 +970,16 @@ def _handle_rpc(msg):
             text = json.dumps(out, ensure_ascii=False, indent=2, default=str)
             return _rpc_result(req_id, {"content": [{"type": "text", "text": text}]})
         except httpx.HTTPStatusError as e:
+            detail = ""
+            if 400 <= e.response.status_code < 500 and e.response.status_code not in (401, 403):
+                try:
+                    detail = str((e.response.json() or {}).get("error") or "")[:300]
+                except Exception:
+                    detail = ""
             return _rpc_result(req_id, {
                 "content": [{"type": "text",
-                             "text": f"ATS returned {e.response.status_code} for this request."}],
+                             "text": f"ATS returned {e.response.status_code} for this request."
+                                     + (f" {detail}" if detail else "")}],
                 "isError": True})
         except Exception as e:
             return _rpc_result(req_id, {

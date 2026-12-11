@@ -158,3 +158,82 @@ def test_cv_text_for_analysis(mcp, tmp_path):
     assert call(mcp, 'get_candidate_cv', {'candidate_id': other}).get('isError')
     # the route is also in the catalog
     assert '/api/candidates/<int:cid>/cv-text' in call(mcp, 'ats_catalog')['paths']
+
+
+# ── create_mandate (write tool) ─────────────────────────────────────────────
+class _WriteATS(_FakeATS):
+    """Like _FakeATS but lets write tools POST, and keeps the ATS's error body."""
+    def post(self, path, payload=None):
+        self.calls.append(('POST', path, payload))
+        r = self.c.post(path, json=payload or {})
+        if r.status_code >= 400:
+            raise httpx.HTTPStatusError('x', request=httpx.Request('POST', 'http://ats' + path),
+                                        response=httpx.Response(r.status_code, json=r.get_json()))
+        return r.get_json()
+
+
+@pytest.fixture()
+def wmcp(mcp, monkeypatch):
+    monkeypatch.setattr(mcp, 'ALLOW_WRITES', True)
+    monkeypatch.setattr(mcp, 'ats', _WriteATS(mcp.ats.c))
+    return mcp
+
+
+def _mandate(mid):
+    import server
+    c = server.get_db()
+    row = c.execute('SELECT * FROM mandates WHERE id=?', (mid,)).fetchone()
+    c.close()
+    return dict(row)
+
+
+def test_create_mandate_hidden_when_read_only(mcp):
+    names = {t['name'] for t in mcp._handle_rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']}
+    assert 'create_mandate' not in names
+    assert call(mcp, 'create_mandate', {'client': 'Acme', 'role': 'X'}).get('isError')
+
+
+def test_create_mandate_agency(wmcp):
+    import server
+    c = server.get_db()
+    c.execute("INSERT INTO crm_clients (company_id, name, created_at) VALUES (?, 'Polycab India', '2026-01-01')", (CO,))
+    c.commit(); c.close()
+    names = {t['name'] for t in wmcp._handle_rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']}
+    assert 'create_mandate' in names
+    r = call(wmcp, 'create_mandate', {'client': 'Polycab India', 'role': 'Design Engineer', 'location': 'Pune',
+                                      'ctc_min': 8, 'ctc_max': 12, 'exp_min': 3, 'exp_max': 6, 'headcount': 2,
+                                      'must_have_skills': ['AutoCAD', 'ETAP']})
+    assert r['ok'] and r['crm_client_id']
+    m = _mandate(r['id'])
+    assert (m['client'], m['role'], m['location'], m['owner_id'], m['status']) == \
+        ('Polycab India', 'Design Engineer', 'Pune', CO, 'active')
+    assert m['ctc_max'] == 12 and m['exp_min'] == 3 and m['headcount'] == 2
+    assert json.loads(m['must_have_skills']) == ['autocad', 'etap']
+    assert any(x['id'] == r['id'] for x in call(wmcp, 'list_mandates')['mandates'])
+
+
+def test_create_mandate_unknown_client_says_why(wmcp):
+    r = call(wmcp, 'create_mandate', {'client': 'Nobody Pvt Ltd', 'role': 'X'})
+    assert r.get('isError')
+    text = r['content'][0]['text']
+    assert '400' in text and 'CRM' in text
+
+
+def test_create_mandate_corporate_needs_department(wmcp):
+    import server
+    c = server.get_db()
+    c.execute("UPDATE companies SET workspace_mode='corporate' WHERE id=?", (CO,))
+    did = c.execute("INSERT INTO departments (company_id, name, is_active) VALUES (?, 'Engineering', 1)", (CO,)).lastrowid
+    c.commit(); c.close()
+    try:
+        assert '/api/departments' in call(wmcp, 'ats_catalog')['paths']
+        assert any(d['id'] == did for d in call(wmcp, 'ats_read', {'path': '/api/departments'})['departments'])
+        r = call(wmcp, 'create_mandate', {'role': 'Plant Head'})
+        assert r.get('isError') and 'Department' in r['content'][0]['text']
+        r = call(wmcp, 'create_mandate', {'role': 'Plant Head', 'department_id': did})
+        m = _mandate(r['id'])
+        assert m['department_id'] == did and m['approval_status'] == 'pending' and m['client'] == ''
+    finally:
+        c = server.get_db()
+        c.execute("UPDATE companies SET workspace_mode='agency' WHERE id=?", (CO,))
+        c.commit(); c.close()
