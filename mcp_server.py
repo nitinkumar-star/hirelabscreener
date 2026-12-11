@@ -82,7 +82,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.3.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.3.1"}
 
 
 # ── ATS client (holds a session cookie, re-logins on expiry) ────────────────
@@ -300,6 +300,24 @@ def tool_add_candidate(mandate_id: int, name: str, company: str = "", designatio
     return ats.post(f"/api/mandates/{int(mandate_id)}/candidates/bulk", payload)
 
 
+def _exp_range_text(mn, mx):
+    """Same text the ATS's New Job form saves (index.html expRangeText): '6-8 years'."""
+    def _n(v):
+        try:
+            f = float(v or 0)
+        except (TypeError, ValueError):
+            return 0
+        return int(f) if f == int(f) else f
+    mn, mx = _n(mn), _n(mx)
+    if mn and mx:
+        return f"{mn} years" if mn == mx else f"{mn}-{mx} years"
+    if mn:
+        return f"{mn}+ years"
+    if mx:
+        return f"up to {mx} years"
+    return ""
+
+
 def tool_create_mandate(role: str, client: str = "", location: str = "", jd: str = "",
                         ctc_min: float = 0, ctc_max: float = 0, exp_min: float = 0, exp_max: float = 0,
                         headcount: int = 1, crm_client_id: int = 0,
@@ -309,6 +327,7 @@ def tool_create_mandate(role: str, client: str = "", location: str = "", jd: str
     agency -> client must already be in Clients (CRM); corporate -> department is required."""
     payload = {
         "client": client, "role": role, "location": location, "jd": jd, "division": division,
+        "experience": _exp_range_text(exp_min, exp_max),
         "ctc_min": ctc_min or 0, "ctc_max": ctc_max or 0,
         "exp_min": exp_min or 0, "exp_max": exp_max or 0,
         "headcount": headcount or 1,

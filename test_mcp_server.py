@@ -208,6 +208,7 @@ def test_create_mandate_agency(wmcp):
     assert (m['client'], m['role'], m['location'], m['owner_id'], m['status']) == \
         ('Polycab India', 'Design Engineer', 'Pune', CO, 'active')
     assert m['ctc_max'] == 12 and m['exp_min'] == 3 and m['headcount'] == 2
+    assert m['experience'] == '3-6 years'          # same text the New Job form saves
     assert json.loads(m['must_have_skills']) == ['autocad', 'etap']
     assert any(x['id'] == r['id'] for x in call(wmcp, 'list_mandates')['mandates'])
 
@@ -237,3 +238,9 @@ def test_create_mandate_corporate_needs_department(wmcp):
         c = server.get_db()
         c.execute("UPDATE companies SET workspace_mode='agency' WHERE id=?", (CO,))
         c.commit(); c.close()
+
+
+def test_experience_text_matches_new_job_form(mcp):
+    f = mcp._exp_range_text
+    assert (f(6, 8), f(6.5, 8), f(5, 5), f(3, 0), f(0, 10), f(0, 0)) == \
+        ('6-8 years', '6.5-8 years', '5 years', '3+ years', 'up to 10 years', '')
