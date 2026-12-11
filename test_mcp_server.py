@@ -244,3 +244,107 @@ def test_experience_text_matches_new_job_form(mcp):
     f = mcp._exp_range_text
     assert (f(6, 8), f(6.5, 8), f(5, 5), f(3, 0), f(0, 10), f(0, 0)) == \
         ('6-8 years', '6.5-8 years', '5 years', '3+ years', 'up to 10 years', '')
+
+
+# ── move_candidate_to_mandate (write tool, Dec 2026) ──────────────────────────
+class _WriteATS2(_WriteATS):
+    def put(self, path, payload=None):
+        self.calls.append(('PUT', path, payload))
+        r = self.c.put(path, json=payload or {})
+        if r.status_code >= 400:
+            raise httpx.HTTPStatusError('x', request=httpx.Request('PUT', 'http://ats' + path),
+                                        response=httpx.Response(r.status_code, json=r.get_json()))
+        return r.get_json()
+
+
+@pytest.fixture()
+def mmcp(mcp, monkeypatch):
+    monkeypatch.setattr(mcp, 'ALLOW_WRITES', True)
+    monkeypatch.setattr(mcp, 'ats', _WriteATS2(mcp.ats.c))
+    return mcp
+
+
+def _mk_job(role):
+    import server
+    c = server.get_db()
+    mid = c.execute("INSERT INTO mandates (owner_id, client, role, status, created_at) VALUES (?,?,?,?,?)",
+                    (CO, 'Acme', role, 'active', server.ts())).lastrowid
+    c.commit(); c.close()
+    return mid
+
+
+def _mk_cand(mid, name, phone, email, **extra):
+    import server
+    c = server.get_db()
+    cols = dict(owner_id=CO, mandate_id=mid, name=name, phone=phone, email=email, stage='Interview',
+                cv_path='c1_cv.pdf', cv_original_name='Ravi CV.pdf', ctc_current=12, notice_period=30,
+                key_skills='switchgear, LV', recruiter_feedback='Strong in LV sales',
+                general_comments='Open to Pune', status_tags='["Hot"]', geography_tags='["West"]',
+                created_at=server.ts(), updated_at=server.ts())
+    cols.update(extra)
+    cid = c.execute('INSERT INTO candidates (%s) VALUES (%s)' % (','.join(cols), ','.join('?' * len(cols))),
+                    list(cols.values())).lastrowid
+    c.commit(); c.close()
+    return cid
+
+
+def _cand(cid):
+    import server
+    c = server.get_db()
+    r = dict(c.execute('SELECT * FROM candidates WHERE id=?', (cid,)).fetchone())
+    r['_hist'] = [dict(h) for h in c.execute('SELECT * FROM stage_history WHERE candidate_id=?', (cid,)).fetchall()]
+    c.close()
+    return r
+
+
+def test_move_tool_hidden_when_read_only(mcp):
+    names = {t['name'] for t in mcp._handle_rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']}
+    assert 'move_candidate_to_mandate' not in names
+
+
+def test_copy_keeps_person_cv_notes_tags(mmcp):
+    a, b = _mk_job('Copy From'), _mk_job('Copy To')
+    src = _mk_cand(a, 'Ravi', '9876500001', 'ravi@x.com')
+    r = call(mmcp, 'move_candidate_to_mandate', {'candidate_id': src, 'target_mandate_id': b})
+    assert r['ok'] and not r['already_in_mandate'] and r['mode'] == 'copy' and r['source_candidate_id'] == src
+    n = _cand(r['new_candidate_id'])
+    assert (n['mandate_id'], n['owner_id'], n['copied_from'], n['stage']) == (b, CO, src, 'Screening')
+    assert (n['cv_path'], n['cv_original_name'], n['phone'], n['ctc_current'], n['notice_period']) == \
+        ('c1_cv.pdf', 'Ravi CV.pdf', '9876500001', 12, 30)
+    assert n['recruiter_feedback'] == 'Strong in LV sales' and n['general_comments'] == 'Open to Pune'
+    assert json.loads(n['status_tags']) == ['Hot'] and json.loads(n['geography_tags']) == ['West']
+    assert any('copied from' in (h['note'] or '') for h in n['_hist'])
+    s = _cand(src)
+    assert s['mandate_id'] == a and s['stage'] == 'Interview' and json.loads(s['status_tags']) == ['Hot']
+    # second call: no duplicate
+    r2 = call(mmcp, 'move_candidate_to_mandate', {'candidate_id': src, 'target_mandate_id': b})
+    assert r2['already_in_mandate'] and r2['new_candidate_id'] == r['new_candidate_id']
+
+
+def test_same_email_on_target_is_not_duplicated(mmcp):
+    a, b = _mk_job('Email From'), _mk_job('Email To')
+    src = _mk_cand(a, 'Asha', '9876500002', 'asha@x.com')
+    other = _mk_cand(b, 'Asha K', '', 'ASHA@x.com')          # separate record, same e-mail
+    r = call(mmcp, 'move_candidate_to_mandate', {'candidate_id': src, 'target_mandate_id': b})
+    assert r['already_in_mandate'] and r['new_candidate_id'] == other
+
+
+def test_move_marks_old_record_and_sets_stage(mmcp):
+    a, b = _mk_job('Move From'), _mk_job('Move To')
+    src = _mk_cand(a, 'Vikas', '9876500003', 'vikas@x.com')
+    r = call(mmcp, 'move_candidate_to_mandate', {'candidate_id': src, 'target_mandate_id': b,
+                                                  'mode': 'move', 'stage': 'Follow Up 1'})
+    n, s = _cand(r['new_candidate_id']), _cand(src)
+    assert n['stage'] == 'Follow Up 1' and r['stage'] == 'Follow Up 1'
+    assert s['stage'] == 'Interview' and s['mandate_id'] == a                     # old record kept
+    assert 'Moved to Move To' in json.loads(s['status_tags']) and 'Hot' in json.loads(s['status_tags'])
+    assert any('Moved to Move To' in (h['note'] or '') for h in s['_hist'])
+    assert r['source_marked'] == 'Moved to Move To'
+
+
+def test_bad_mode_and_other_tenant(mmcp):
+    a = _mk_job('Mode Job')
+    src = _mk_cand(a, 'Neha', '9876500004', 'neha@x.com')
+    assert call(mmcp, 'move_candidate_to_mandate', {'candidate_id': src, 'target_mandate_id': a, 'mode': 'swap'}).get('isError')
+    r = call(mmcp, 'move_candidate_to_mandate', {'candidate_id': 999999, 'target_mandate_id': a})
+    assert r.get('isError') and '404' in r['content'][0]['text']

@@ -82,7 +82,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.3.1"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.4.0"}
 
 
 # ── ATS client (holds a session cookie, re-logins on expiry) ────────────────
@@ -358,6 +358,106 @@ def tool_schedule_interview(candidate_id: int, round_name: str = "Interview", sc
 
 def tool_add_tags(candidate_id: int, tags: list, tag_type: str = "general"):
     return ats.post(f"/api/candidates/{int(candidate_id)}/tags", {"tag_type": tag_type, "tags": tags})
+
+
+# ── move_candidate_to_mandate (Dec 2026) ─────────────────────────────────────
+# Re-uses the ATS's own "Add to another job" route (/api/candidates/<id>/add-to-job
+# -> modules/matching.py place_in_job), so the copy is made exactly like the web
+# UI makes it: same tenant, same person (copied_from), shared CV file, work
+# history and stage history. On top of that, by Nitin's choice, the per-job
+# notes (feedback/comments) and status/geography tags are carried over through
+# the normal edit routes, and "move" marks the old record with a tag + a history
+# note (its stage is left as it is). Nothing here writes to the ATS directly.
+_NOTE_FIELDS = ("recruiter_feedback", "client_feedback", "general_comments")
+_EXTRA_TAG_TYPES = (("status", "status_tags"), ("geography", "geography_tags"))   # product/function travel with the copy
+
+
+def _digits(v):
+    return "".join(ch for ch in str(v or "") if ch.isdigit())[-10:]
+
+
+def _tag_list(v):
+    if isinstance(v, list):
+        return [str(t).strip() for t in v if str(t).strip()]
+    try:
+        out = json.loads(v or "[]")
+        return [str(t).strip() for t in out if str(t).strip()] if isinstance(out, list) else []
+    except Exception:
+        return []
+
+
+def _pipeline_rows(mandate_id):
+    data = ats.get(f"/api/mandates/{int(mandate_id)}/candidates")
+    rows = data.get("candidates") if isinstance(data, dict) else data
+    return rows if isinstance(rows, list) else []
+
+
+def _same_person_in(rows, src):
+    """The record of `src`'s person already on this pipeline (same person chain,
+    same phone or same e-mail), else None."""
+    root = int(src.get("copied_from") or 0) or int(src["id"])
+    ph = _digits(src.get("phone"))
+    em = str(src.get("email") or "").strip().lower()
+    for r in rows:
+        rroot = int(r.get("copied_from") or 0) or int(r.get("id") or 0)
+        if rroot == root or int(r.get("id") or 0) == int(src["id"]):
+            return r
+        if ph and len(ph) >= 10 and _digits(r.get("phone")) == ph:
+            return r
+        if em and str(r.get("email") or "").strip().lower() == em:
+            return r
+    return None
+
+
+def tool_move_candidate_to_mandate(candidate_id: int, target_mandate_id: int, mode: str = "copy", stage: str = ""):
+    mode = (mode or "copy").strip().lower()
+    if mode not in ("copy", "move"):
+        raise ValueError("mode must be 'copy' or 'move'")
+    cid, mid = int(candidate_id), int(target_mandate_id)
+    out = {"ok": True, "new_candidate_id": None, "source_candidate_id": cid, "target_mandate_id": mid,
+           "mode": mode, "already_in_mandate": False}
+
+    src = ats.get(f"/api/candidates/{cid}")                    # 404 if not in this workspace
+    here = (src if int(src.get("mandate_id") or 0) == mid
+            else _same_person_in(_pipeline_rows(mid), src))    # also matches by e-mail
+    if here:
+        out.update(new_candidate_id=int(here["id"]), already_in_mandate=True)
+        return out
+
+    r = ats.post(f"/api/candidates/{cid}/add-to-job", {"mandate_id": mid})
+    how, new_id = r.get("status"), r.get("candidate_id")
+    if how == "already":
+        out.update(new_candidate_id=new_id, already_in_mandate=True)
+        return out
+    out["new_candidate_id"] = new_id
+    job = r.get("job") or f"job {mid}"
+    if how == "moved":
+        # The person was in the Central Database: the ATS always MOVES them onto
+        # the job (same record), whatever mode was asked. Nothing to copy or mark.
+        out["note"] = "Candidate was in the Central Database, so the ATS moved the same record onto the job."
+    else:
+        notes = {f: src.get(f) for f in _NOTE_FIELDS if str(src.get(f) or "").strip()}
+        if notes:
+            ats.put(f"/api/candidates/{new_id}", notes)
+        for tag_type, col in _EXTRA_TAG_TYPES:
+            tags = _tag_list(src.get(col))
+            if tags:
+                ats.post(f"/api/candidates/{new_id}/tags", {"tag_type": tag_type, "tags": tags})
+        out["carried_over"] = {"notes": sorted(notes), "tags": [t for t, c in _EXTRA_TAG_TYPES if _tag_list(src.get(c))]}
+
+    if stage and stage.strip() and stage.strip() != "Screening":
+        ats.post(f"/api/candidates/{new_id}/stage", {"stage": stage.strip(), "note": "Stage set when added to this job"})
+    out["stage"] = stage.strip() if stage and stage.strip() else "Screening"
+
+    if mode == "move" and how == "copied":
+        label = f"Moved to {job}"
+        tags = _tag_list(src.get("status_tags"))
+        if label not in tags:
+            ats.post(f"/api/candidates/{cid}/tags", {"tag_type": "status", "tags": tags + [label]})
+        ats.post(f"/api/candidates/{cid}/stage",
+                 {"keep_stage": True, "note": f"{label} (job #{mid}) — continues there as candidate #{new_id}"})
+        out["source_marked"] = label
+    return out
 
 
 def tool_create_task(text: str, category: str = "", priority: str = "medium"):
@@ -720,6 +820,30 @@ TOOLS = [
             "type": "object",
             "properties": {"candidate_id": {"type": "integer"}, "stage": {"type": "string"}},
             "required": ["candidate_id", "stage"],
+        },
+    },
+    {
+        "name": "move_candidate_to_mandate",
+        "description": ("Put an EXISTING candidate (same person, same CV, profile and work history) on another "
+                        "job/mandate. mode 'copy' (default): a linked copy is made on the target job and the old "
+                        "record stays as it is; recruiter/client feedback, comments and status/geography tags are "
+                        "carried over. mode 'move': same copy, then the OLD record gets a 'Moved to <job>' tag and "
+                        "a history note (its stage is not changed). A candidate in the Central Database is always "
+                        "moved onto the job (ATS rule). If the person is already on the target job (same person, "
+                        "phone or e-mail) nothing is created and already_in_mandate is true. New records start in "
+                        "'Screening' unless 'stage' is given. Confirm candidate and job with the user first. "
+                        "Source: POST /api/candidates/<id>/add-to-job (the web UI's own action)."),
+        "handler": tool_move_candidate_to_mandate, "write": True,
+        "annotations": {"title": "Copy/move candidate to job", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "candidate_id": {"type": "integer", "description": "Existing candidate id (any job)."},
+                "target_mandate_id": {"type": "integer", "description": "Job to put the candidate on (from list_mandates)."},
+                "mode": {"type": "string", "enum": ["copy", "move"], "default": "copy"},
+                "stage": {"type": "string", "description": "Optional stage on the new job; default 'Screening'."},
+            },
+            "required": ["candidate_id", "target_mandate_id"],
         },
     },
     {
