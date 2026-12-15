@@ -57,6 +57,7 @@ _MODULE_NAMES = [
     'job_link',        # job application link per mandate (social posts) -> straight onto that job's pipeline
     'cv_upload',       # Talent page: upload CV files -> candidate + stored CV (Central Database or a job)
     'assistant',       # HireLab Assistant side panel (paste / CV, never reads Naukri)
+    'screen_page',     # Screen Naukri Page (#screen): the Assistant's Search-page screener as an ATS page
     'linkedin_capture',# HireLab Assistant: 1-click LinkedIn profile -> Central DB or BD workspace
     'meeting_tasks',   # scheduler meetings -> Tasks, and 10-minute task alerts
     'cand_agent',      # AI Agent tab on the candidate profile: instruction -> approved e-mail / WhatsApp draft / reminder

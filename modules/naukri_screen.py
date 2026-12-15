@@ -498,11 +498,31 @@ def _err(msg, code):
     return jsonify({'ok': False, 'error': msg}), code
 
 
-def _ai_error(core, exc):
+class ScreenError(Exception):
+    """A screening step failed with a message for the recruiter and an HTTP
+    code. Raised by the shared functions (screen_cards, assistant.split_page)
+    so the extension routes and the Screen Naukri Page answer the same way."""
+    def __init__(self, msg, code=400, kind=''):
+        Exception.__init__(self, msg)
+        self.msg, self.code, self.kind = msg, code, kind
+
+    def response(self):
+        body = {'ok': False, 'error': self.msg}
+        if self.kind:
+            body['kind'] = self.kind
+        return jsonify(body), self.code
+
+
+def ai_error_info(exc):
+    """(message, http_code) for an AI failure."""
     if type(exc).__name__ == 'TokenCapError':
-        return _err('Your AI usage cap for this period is reached. Ask the admin to raise it.', 429)
+        return 'Your AI usage cap for this period is reached. Ask the admin to raise it.', 429
     print('[naukri-screen] DeepSeek failed: %s: %s' % (type(exc).__name__, exc))
-    return _err('The AI could not analyse this right now (%s). Try again in a moment.' % type(exc).__name__, 502)
+    return 'The AI could not analyse this right now (%s). Try again in a moment.' % type(exc).__name__, 502
+
+
+def _ai_error(core, exc):
+    return _err(*ai_error_info(exc))
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -556,6 +576,128 @@ def screen_state():
         conn.close()
 
 
+def clean_profiles(profiles):
+    """(clean [{key, text}], keys) from the cards a caller sent: redacted,
+    cut to MAX_PROFILE_CHARS, no duplicates, no near-empty cards."""
+    clean, keys = [], []
+    for p in profiles or []:
+        if not isinstance(p, dict):
+            continue
+        k = str(p.get('key') or '').strip()[:80]
+        txt = redact(p.get('text'))[:MAX_PROFILE_CHARS]
+        if not k or k in keys or len(txt) < 20:
+            continue
+        keys.append(k)
+        clean.append({'key': k, 'text': txt})
+    return clean, keys
+
+
+def screen_cards(conn, core, m, profiles):
+    """Screen one batch of cards (any size; the extension sends <= 12) against
+    mandate row m. The single implementation behind POST /api/extension/screen
+    and the Screen Naukri Page (modules/screen_page.py).
+    Returns {results, rules_used, duplicates, analysis_id, export_url};
+    raises ScreenError."""
+    clean, keys = clean_profiles(profiles)
+    if not clean:
+        raise ScreenError('The profile cards on this page had no readable text.', 400)
+    key = _deepseek_key(core)
+    if not key:
+        raise ScreenError('DeepSeek is not set up. Add the DeepSeek API key in ATS Settings.', 400)
+    uid = int(real_user_id() or 0)
+    if not _rate_ok('screen', uid, SCREEN_LIMIT):
+        raise ScreenError('Too many analyses in the last 10 minutes. Wait a little and retry.', 429)
+    rules, _chat, _a, _b = _get_state(conn, m['id'])
+    from modules import card_facts as cf
+    prof = {}
+    try:
+        from modules.job_profile import ensure, profile_text
+        got = ensure(conn, core, m, create=True)
+        prof = (got or {}).get('profile') or {}
+        breakdown = profile_text(prof) or '(not available)'
+    except Exception as exc:
+        print('[naukri-screen] breakdown unavailable for mandate %s: %s' % (m['id'], exc))
+        breakdown = '(not available)'
+    limits = dict(prof.get('limits') or {})
+    for k in ('exp_min', 'exp_max', 'ctc_max'):
+        if _num(m[k] if k in m.keys() else 0):
+            limits[k] = _num(m[k])
+    if not limits.get('locations') and 'location' in m.keys() and str(m['location'] or '').strip():
+        limits['locations'] = [x.strip() for x in re.split(r'[,;/]', str(m['location'])) if x.strip()]
+    facts = {c['key']: cf.card_facts(c['text'], limits, prof.get('companies')) for c in clean}
+    system = SCREEN_PROMPT_V2.format(budget=budget_line(m), rules=_rules_text(rules), job=job_brief(core, m),
+                                     breakdown=breakdown, past=past_decisions(conn, m['id']))
+    relaxed_ok = cf.rules_mention_budget(rules)
+
+    def build(chunk_keys, raw):
+        rub = rubric_items(raw, chunk_keys)
+        if not rub:
+            return normalize_results(raw, chunk_keys)
+        out = []
+        for k in chunk_keys:
+            it = rub.get(k)
+            if not it:
+                out.append({'key': k, 'verdict': 'unknown', 'score': None,
+                            'reason': 'The AI did not return a verdict for this profile.', 'flags': []})
+                continue
+            r = cf.combine(it, facts[k], limits, budget_relaxed=relaxed_ok and bool(it.get('budget_ok_by_rule')))
+            r['key'] = k
+            out.append(r)
+        return out
+
+    # Small chunks in parallel, each retried once: one slow DeepSeek answer
+    # for a whole batch used to time out and fail all of it (HTTP 502).
+    chunks = [clean[x:x + SCREEN_CHUNK] for x in range(0, len(clean), SCREEN_CHUNK)]
+    got = _screen_chunks(core, key, system, chunks, facts)
+    results, failed, last_exc = [], 0, None
+    for chunk, (raw, exc) in zip(chunks, got):
+        ck = [c['key'] for c in chunk]
+        if exc is None:
+            results.extend(build(ck, raw))
+            continue
+        if type(exc).__name__ == 'TokenCapError':
+            raise ScreenError(*ai_error_info(exc))
+        failed += 1
+        last_exc = exc
+        results.extend({'key': k, 'verdict': 'unknown', 'score': None, 'flags': ['ai timeout'],
+                        'reason': 'The AI did not answer in time for this profile. Press Screen again to retry it.'}
+                       for k in ck)
+    if failed == len(chunks):
+        raise ScreenError(*ai_error_info(last_exc))
+    order = {k: n for n, k in enumerate(keys)}
+    results.sort(key=lambda r: order.get(r['key'], 0))
+    try:
+        n_dupes = mark_dupes(conn, m, profiles, results)
+    except Exception as exc:
+        print('[naukri-screen] duplicate check failed: %s: %s' % (type(exc).__name__, exc))
+        n_dupes = 0
+    for r in results:
+        f = facts.get(r['key']) or {}
+        r['facts'] = {'exp': f.get('exp'), 'ctc': f.get('ctc'), 'notice': f.get('notice'),
+                      'company': f.get('company'), 'company_name': f.get('company_name')}
+    # Keep the analysis so it can be exported and checked with Claude (modules/screen_runs.py).
+    analysis_id, export_url = 0, ''
+    try:
+        from modules.screen_runs import save_run
+        analysis_id = save_run(conn, m, profiles, clean, results, system, rules, limits)
+        if analysis_id:
+            import os as _os
+            base = (_os.environ.get('PUBLIC_BASE_URL') or request.host_url).rstrip('/')
+            export_url = '%s/api/screen-runs/%s?format=md&download=1' % (base, analysis_id)
+    except Exception as exc:
+        print('[naukri-screen] analysis not kept: %s' % exc)
+    cnt = {v: sum(1 for r in results if r['verdict'] == v) for v in VERDICTS}
+    try:
+        conn.execute('INSERT INTO ext_screen_log (company_id, user_id, mandate_id, kind, n_profiles, n_open, n_maybe, n_skip, created_at) '
+                     'VALUES (?,?,?,?,?,?,?,?,?)',
+                     (effective_company_id(), uid, m['id'], 'screen', len(clean), cnt['open'], cnt['maybe'], cnt['skip'], ts()))
+        conn.commit()
+    except Exception as e:
+        print('[naukri-screen] log failed: %s' % e)
+    return {'results': results, 'rules_used': len(rules), 'duplicates': n_dupes,
+            'analysis_id': analysis_id, 'export_url': export_url}
+
+
 @bp.route('', methods=['POST', 'OPTIONS'], strict_slashes=False)
 @_ext_route
 def screen_profiles():
@@ -566,121 +708,21 @@ def screen_profiles():
         return _err('No profiles were read from the page.', 400)
     if len(profiles) > MAX_PROFILES_PER_CALL:
         return _err('Send at most %d profiles per call.' % MAX_PROFILES_PER_CALL, 400)
-
-    clean, keys = [], []
-    for p in profiles:
-        if not isinstance(p, dict):
-            continue
-        k = str(p.get('key') or '').strip()[:80]
-        txt = redact(p.get('text'))[:MAX_PROFILE_CHARS]
-        if not k or k in keys or len(txt) < 20:
-            continue
-        keys.append(k)
-        clean.append({'key': k, 'text': txt})
-    if not clean:
+    if not clean_profiles(profiles)[0]:
         return _err('The profile cards on this page had no readable text.', 400)
-
     conn = get_db()
     try:
         m, err = _load_mandate(conn, d.get('mandate_id'))
         if err:
             return err
-        key = _deepseek_key(core)
-        if not key:
-            return _err('DeepSeek is not set up. Add the DeepSeek API key in ATS Settings.', 400)
-        uid = int(real_user_id() or 0)
-        if not _rate_ok('screen', uid, SCREEN_LIMIT):
-            return _err('Too many analyses in the last 10 minutes. Wait a little and retry.', 429)
-        rules, _chat, _a, _b = _get_state(conn, m['id'])
-        from modules import card_facts as cf
-        prof = {}
         try:
-            from modules.job_profile import ensure, profile_text
-            got = ensure(conn, core, m, create=True)
-            prof = (got or {}).get('profile') or {}
-            breakdown = profile_text(prof) or '(not available)'
-        except Exception as exc:
-            print('[naukri-screen] breakdown unavailable for mandate %s: %s' % (m['id'], exc))
-            breakdown = '(not available)'
-        limits = dict(prof.get('limits') or {})
-        for k in ('exp_min', 'exp_max', 'ctc_max'):
-            if _num(m[k] if k in m.keys() else 0):
-                limits[k] = _num(m[k])
-        if not limits.get('locations') and 'location' in m.keys() and str(m['location'] or '').strip():
-            limits['locations'] = [x.strip() for x in re.split(r'[,;/]', str(m['location'])) if x.strip()]
-        facts = {c['key']: cf.card_facts(c['text'], limits, prof.get('companies')) for c in clean}
-        system = SCREEN_PROMPT_V2.format(budget=budget_line(m), rules=_rules_text(rules), job=job_brief(core, m),
-                                         breakdown=breakdown, past=past_decisions(conn, m['id']))
-        relaxed_ok = cf.rules_mention_budget(rules)
-
-        def build(chunk_keys, raw):
-            rub = rubric_items(raw, chunk_keys)
-            if not rub:
-                return normalize_results(raw, chunk_keys)
-            out = []
-            for k in chunk_keys:
-                it = rub.get(k)
-                if not it:
-                    out.append({'key': k, 'verdict': 'unknown', 'score': None,
-                                'reason': 'The AI did not return a verdict for this profile.', 'flags': []})
-                    continue
-                r = cf.combine(it, facts[k], limits, budget_relaxed=relaxed_ok and bool(it.get('budget_ok_by_rule')))
-                r['key'] = k
-                out.append(r)
-            return out
-
-        # Small chunks in parallel, each retried once: one slow DeepSeek answer
-        # for a whole batch used to time out and fail all of it (HTTP 502).
-        chunks = [clean[x:x + SCREEN_CHUNK] for x in range(0, len(clean), SCREEN_CHUNK)]
-        got = _screen_chunks(core, key, system, chunks, facts)
-        results, failed, last_exc = [], 0, None
-        for chunk, (raw, exc) in zip(chunks, got):
-            ck = [c['key'] for c in chunk]
-            if exc is None:
-                results.extend(build(ck, raw))
-                continue
-            if type(exc).__name__ == 'TokenCapError':
-                return _ai_error(core, exc)
-            failed += 1
-            last_exc = exc
-            results.extend({'key': k, 'verdict': 'unknown', 'score': None, 'flags': ['ai timeout'],
-                            'reason': 'The AI did not answer in time for this profile. Press Screen again to retry it.'}
-                           for k in ck)
-        if failed == len(chunks):
-            return _ai_error(core, last_exc)
-        order = {k: n for n, k in enumerate(keys)}
-        results.sort(key=lambda r: order.get(r['key'], 0))
-        try:
-            n_dupes = mark_dupes(conn, m, profiles, results)
-        except Exception as exc:
-            print('[naukri-screen] duplicate check failed: %s: %s' % (type(exc).__name__, exc))
-            n_dupes = 0
-        for r in results:
-            f = facts.get(r['key']) or {}
-            r['facts'] = {'exp': f.get('exp'), 'ctc': f.get('ctc'), 'notice': f.get('notice'),
-                          'company': f.get('company'), 'company_name': f.get('company_name')}
-        # Keep the analysis so it can be exported and checked with Claude (modules/screen_runs.py).
-        analysis_id, export_url = 0, ''
-        try:
-            from modules.screen_runs import save_run
-            analysis_id = save_run(conn, m, profiles, clean, results, system, rules, limits)
-            if analysis_id:
-                import os as _os
-                base = (_os.environ.get('PUBLIC_BASE_URL') or request.host_url).rstrip('/')
-                export_url = '%s/api/screen-runs/%s?format=md&download=1' % (base, analysis_id)
-        except Exception as exc:
-            print('[naukri-screen] analysis not kept: %s' % exc)
-        cnt = {v: sum(1 for r in results if r['verdict'] == v) for v in VERDICTS}
-        try:
-            conn.execute('INSERT INTO ext_screen_log (company_id, user_id, mandate_id, kind, n_profiles, n_open, n_maybe, n_skip, created_at) '
-                         'VALUES (?,?,?,?,?,?,?,?,?)',
-                         (effective_company_id(), uid, m['id'], 'screen', len(clean), cnt['open'], cnt['maybe'], cnt['skip'], ts()))
-            conn.commit()
-        except Exception as e:
-            print('[naukri-screen] log failed: %s' % e)
-        return jsonify({'ok': True, 'results': results, 'rules_used': len(rules), 'duplicates': n_dupes,
+            out = screen_cards(conn, core, m, profiles)
+        except ScreenError as e:
+            return e.response()
+        return jsonify({'ok': True, 'results': out['results'], 'rules_used': out['rules_used'],
+                        'duplicates': out['duplicates'],
                         'mandate_role': m['role'], 'mandate_client': m['client'],
-                        'analysis_id': analysis_id, 'export_url': export_url})
+                        'analysis_id': out['analysis_id'], 'export_url': out['export_url']})
     finally:
         conn.close()
 
