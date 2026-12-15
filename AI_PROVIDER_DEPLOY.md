@@ -25,8 +25,11 @@ If `DEEPSEEK_API_KEY` is still set on Render, Auto keeps using DeepSeek: choose 
   the same shape, so no feature changed.
 - With Gemini chosen, `get_setting('deepseek_api_key')` returns the Gemini key, so every
   "is AI set up?" check keeps working. The UI checks `aiKey()` (`ai_key` from `/api/settings`).
-- Thinking is switched off (`reasoning_effort: none`); if a model refuses that, the call is
-  retried without it, and once more with a bigger `max_tokens` if thinking left no answer.
+- Thinking: first `reasoning_effort: none` (Gemini 2.5 models). Gemini 3 models cannot switch
+  thinking off and answer 400 "invalid argument", so on a 400 the call is retried with `low`,
+  then with the model's default, then without `response_format`. The first variant that works is
+  remembered per model. When thinking is on, `max_tokens` gets +1024 room, and an empty answer
+  cut by the token limit is retried once with more room.
 - The AI cost meter logs these calls as `gemini` with the model name. Rates are estimates in
   `GEMINI_CHAT_PRICING` (Flash-Lite $0.30 / $2.50 per 1M tokens in/out); check
   https://ai.google.dev/gemini-api/docs/pricing and adjust.

@@ -42,6 +42,7 @@ def clean(srv, monkeypatch):
     for k in keys:
         srv.set_setting(k, '')
     monkeypatch.setattr(srv, 'over_token_cap', lambda *a, **k: False)
+    srv._GEMINI_VARIANT_OK.clear()
     yield srv
     for k in keys:
         srv.set_setting(k, '')
@@ -152,17 +153,55 @@ def test_gemini_model_override(clean, posts, monkeypatch):
     assert posts['calls'][-1]['json']['model'] == 'gemini-pro-latest'
 
 
-def test_retry_without_reasoning_effort(clean, posts):
-    srv = clean
+def _bad():
+    return _R(400, [{'error': {'code': 400, 'message': 'Request contains an invalid argument.',
+                               'status': 'INVALID_ARGUMENT'}}], text='invalid argument')
+
+
+def _gem(srv):
     srv.set_setting('gemini_api_key', 'AIza-test')
     srv.set_setting('ai_provider', 'gemini')
-    posts['replies'] = [_R(400, [{'error': {'message': 'reasoning_effort not supported'}}],
-                           text='[{"error": {"message": "reasoning_effort not supported"}}]'),
-                        _ok('done')]
+
+
+def test_generic_400_tries_low_then_remembers(clean, posts):
+    srv = clean
+    _gem(srv)
+    posts['replies'] = [_bad(), _ok('done')]
     r = srv.call_deepseek('x', PAYLOAD)
-    assert len(posts['calls']) == 2
-    assert 'reasoning_effort' not in posts['calls'][1]['json']
+    assert [c['json'].get('reasoning_effort') for c in posts['calls']] == ['none', 'low']
+    assert posts['calls'][1]['json']['max_tokens'] == 300 + 1024   # room for thinking
     assert r.json()['choices'][0]['message']['content'] == 'done'
+    srv.call_deepseek('x', PAYLOAD)                                  # next call: straight to 'low'
+    assert len(posts['calls']) == 3 and posts['calls'][2]['json']['reasoning_effort'] == 'low'
+
+
+def test_400_falls_back_to_default_then_plain_text(clean, posts):
+    srv = clean
+    _gem(srv)
+    posts['replies'] = [_bad(), _bad(), _bad(), _ok('{"a": 1}')]
+    r = srv.call_deepseek('x', PAYLOAD)
+    calls = [c['json'] for c in posts['calls']]
+    assert 'reasoning_effort' not in calls[2] and 'response_format' in calls[2]
+    assert 'reasoning_effort' not in calls[3] and 'response_format' not in calls[3]
+    assert r.status_code == 200
+
+
+def test_all_variants_fail_returns_error(clean, posts):
+    srv = clean
+    _gem(srv)
+    posts['replies'] = [_bad(), _bad(), _bad(), _bad()]
+    r = srv.call_deepseek('x', PAYLOAD)
+    assert r.status_code == 400 and len(posts['calls']) == 4
+    assert r.json()['error']['status'] == 'INVALID_ARGUMENT'
+    assert srv._GEMINI_VARIANT_OK == {}
+
+
+def test_non_400_error_is_not_retried(clean, posts):
+    srv = clean
+    _gem(srv)
+    posts['replies'] = [_R(403, [{'error': {'code': 403, 'message': 'set up billing'}}])]
+    r = srv.call_deepseek('x', PAYLOAD)
+    assert r.status_code == 403 and len(posts['calls']) == 1
 
 
 def test_list_error_becomes_dict(clean, posts):

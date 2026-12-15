@@ -5268,42 +5268,72 @@ class _FakeResp:
             raise requests.HTTPError('%s error from Gemini' % self.status_code, response=self)
 
 
+# Gemini models differ in what they accept: 2.5 models can switch thinking off
+# (reasoning_effort "none"), Gemini 3 models cannot and answer 400 "invalid
+# argument". On a 400 we try the next variant and remember, per model, the
+# first one that worked so later calls go straight to it.
+_GEMINI_VARIANTS = (
+    {'reasoning_effort': 'none'},
+    {'reasoning_effort': 'low'},
+    {},                                          # model's own default
+    {'_no_response_format': True},               # last resort: plain text JSON
+)
+_GEMINI_VARIANT_OK = {}                          # model -> index into _GEMINI_VARIANTS
+
+
+def _gemini_body(payload, model, variant):
+    p = {k: v for k, v in (payload or {}).items()
+         if k not in ('frequency_penalty', 'presence_penalty', 'logprobs', 'top_logprobs',
+                      'reasoning_effort')}
+    p['model'] = model
+    if variant.get('_no_response_format'):
+        p.pop('response_format', None)
+    if 'reasoning_effort' in variant:
+        p['reasoning_effort'] = variant['reasoning_effort']
+    if variant.get('reasoning_effort') != 'none' and p.get('max_tokens'):
+        # thinking tokens count against max_tokens: leave room for the answer
+        p['max_tokens'] = int(p['max_tokens']) + 1024
+    return p
+
+
+def _gemini_json(resp):
+    """(response, body dict). Gemini sends errors as [{"error": ...}]."""
+    try:
+        data = resp.json()
+    except Exception:
+        return resp, {}
+    if isinstance(data, list):
+        data = data[0] if data and isinstance(data[0], dict) else {'error': {'message': resp.text}}
+        resp = _FakeResp(resp.status_code, data, resp.text)
+    return resp, (data if isinstance(data, dict) else {})
+
+
 def _call_gemini_chat(api_key, payload, timeout=60, endpoint='deepseek'):
     """Send a DeepSeek-style chat payload to Gemini; return a response whose
     .json() is in the OpenAI/DeepSeek shape (choices[0].message.content)."""
     key = (_get_setting_raw('gemini_api_key', '') or '').strip() or (api_key or '').strip()
     model = gemini_chat_model()
-    p = {k: v for k, v in (payload or {}).items()
-         if k not in ('frequency_penalty', 'presence_penalty', 'logprobs', 'top_logprobs')}
-    p['model'] = model
-    p.setdefault('reasoning_effort', 'none')    # no hidden "thinking" tokens
     hdrs = {'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'}
 
     def _post(body):
         return requests.post(GEMINI_CHAT_URL, headers=hdrs, json=body, timeout=timeout)
 
-    resp = _post(p)
-    if resp.status_code == 400 and 'reasoning_effort' in p and 'reasoning' in (resp.text or '').lower():
-        p.pop('reasoning_effort', None)          # model cannot switch thinking off
-        resp = _post(p)
-    try:
-        data = resp.json()
-    except Exception:
-        return resp
-    if isinstance(data, list):                    # Gemini sends errors as [{"error": ...}]
-        data = data[0] if data and isinstance(data[0], dict) else {'error': {'message': resp.text}}
-        resp = _FakeResp(resp.status_code, data, resp.text)
+    start = _GEMINI_VARIANT_OK.get(model, 0)
+    resp, data, p = None, {}, {}
+    for i in range(start, len(_GEMINI_VARIANTS)):
+        p = _gemini_body(payload, model, _GEMINI_VARIANTS[i])
+        resp, data = _gemini_json(_post(p))
+        if resp.status_code != 400:
+            if resp.status_code == 200:
+                _GEMINI_VARIANT_OK[model] = i
+            break
     # Thinking used up the whole budget and left no answer: try once with more room.
     try:
         ch = (data.get('choices') or [{}])[0]
         if (resp.status_code == 200 and ch.get('finish_reason') == 'length'
                 and not ((ch.get('message') or {}).get('content') or '').strip()):
             p['max_tokens'] = int(p.get('max_tokens') or 1000) * 2 + 1024
-            resp = _post(p)
-            data = resp.json()
-            if isinstance(data, list):
-                data = data[0] if data else {}
-                resp = _FakeResp(resp.status_code, data)
+            resp, data = _gemini_json(_post(p))
     except Exception:
         pass
     try:
