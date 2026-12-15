@@ -253,17 +253,17 @@ INTENT_CLASSIFICATION_PROMPT = """You are an AI assistant helping a recruiter in
 
 Analyze the candidate's message and classify their intent. Return ONLY a JSON object:
 
-{
+{{
   "intent": "<one of: jd_request, company_ask, salary_ask, location_ask, not_interested, interested, call_time, notice_share, current_ctc_share, question, greeting, acknowledgment, unclear>",
   "confidence": <0.0 to 1.0>,
-  "extracted_data": {
+  "extracted_data": {{
     "call_time": "<if they mentioned a time, e.g. '3pm today'>",
     "notice_period": <if they shared notice in days, e.g. 30>,
     "ctc": <if they shared CTC in LPA, e.g. 12.5>,
     "location_preference": "<if mentioned>"
-  },
+  }},
   "summary": "<one line summary of what the candidate said>"
-}
+}}
 
 Context about the job:
 Role: {role}
@@ -275,20 +275,24 @@ Candidate's message:
 Return ONLY valid JSON, no markdown, no explanation."""
 
 
+def _ai_chat(key, payload, timeout=30):
+    """Chat call through server.py's call_deepseek, so the AI provider chosen
+    in Settings (DeepSeek or Gemini) is used and the cost is logged."""
+    from modules.shared import _core
+    return _core().call_deepseek(key, payload, timeout=timeout, endpoint='wa_agent')
+
+
 def classify_intent(message, role='', location='', deepseek_key=''):
     """Use DeepSeek to classify a candidate's WhatsApp reply."""
     if not deepseek_key:
         return {'intent': 'unclear', 'confidence': 0, 'extracted_data': {}, 'summary': message[:100]}
 
-    import requests as _req
     prompt = INTENT_CLASSIFICATION_PROMPT.format(
         role=role or 'Not specified', location=location or 'Not specified', message=message)
     try:
-        resp = _req.post('https://api.deepseek.com/chat/completions',
-            headers={'Authorization': f'Bearer {deepseek_key}', 'Content-Type': 'application/json'},
-            json={'model': 'deepseek-chat', 'messages': [{'role': 'user', 'content': prompt}],
-                  'temperature': 0.1, 'max_tokens': 500},
-            timeout=30)
+        resp = _ai_chat(deepseek_key, {'model': 'deepseek-chat',
+                  'messages': [{'role': 'user', 'content': prompt}],
+                  'temperature': 0.1, 'max_tokens': 500})
         text = resp.json().get('choices', [{}])[0].get('message', {}).get('content', '{}')
         # Parse JSON from response
         text = text.strip()
@@ -357,18 +361,15 @@ def generate_response(question, role='', client='', location='', jd_summary='', 
     """Generate a contextual WhatsApp reply for a candidate question."""
     if not deepseek_key:
         return ''
-    import requests as _req
     template = (GENERATE_RESPONSE_PROMPT_CORPORATE if mode == 'corporate'
                 else GENERATE_RESPONSE_PROMPT)
     prompt = template.format(
         role=role, client=client or '[Confidential]', location=location,
         jd_summary=jd_summary[:500] if jd_summary else 'Not available', question=question)
     try:
-        resp = _req.post('https://api.deepseek.com/chat/completions',
-            headers={'Authorization': f'Bearer {deepseek_key}', 'Content-Type': 'application/json'},
-            json={'model': 'deepseek-chat', 'messages': [{'role': 'user', 'content': prompt}],
-                  'temperature': 0.3, 'max_tokens': 200},
-            timeout=30)
+        resp = _ai_chat(deepseek_key, {'model': 'deepseek-chat',
+                  'messages': [{'role': 'user', 'content': prompt}],
+                  'temperature': 0.3, 'max_tokens': 200})
         return resp.json().get('choices', [{}])[0].get('message', {}).get('content', '').strip()
     except Exception:
         return ''
