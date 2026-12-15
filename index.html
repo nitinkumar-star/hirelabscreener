@@ -5400,7 +5400,7 @@ async function shortenJDNow(targetId){
   var ed=document.getElementById(targetId); if(!ed) return;
   var fullText=(ed.innerText||ed.textContent||'').trim();
   if(!fullText){ toast('JD','Editor khali hai'); return; }
-  if(!((S.settings&&S.settings.deepseek_api_key)||'')){ toast('ERR','Pehle Settings me DeepSeek API key daalo'); return; }
+  if(!((S.settings&&aiKey())||'')){ toast('ERR','Pehle Settings me AI key daalo (DeepSeek ya Gemini)'); return; }
   if(!confirm('AI se is JD ko chhota karein?\n\nPoori JD ('+fullText.length+' chars) replace ho jayegi. Full length rakhni hai to Cancel karo.')) return;
   var prev=ed.innerHTML;
   ed.innerHTML='<p style="color:#888">&#9986; Shortening…</p>';
@@ -9778,7 +9778,7 @@ async function saveProfile(cid){
 async function parseSnippet(cid){
   const text=v('raw-snippet').trim();if(!text){toast('&#9888;&#65039;','Paste something first');return;}
   toast('&#128260;','Parsing...');
-  const r=await req('POST','/parse-naukri',{deepseek_api_key:S.settings.deepseek_api_key||'',raw:text});
+  const r=await req('POST','/parse-naukri',{deepseek_api_key:aiKey()||'',raw:text});
   if(!r.ok){toast('&#9888;&#65039;',r.error||'Parse failed');return;}
   const d=r.data||{};
   const setF=(id,val)=>{const el=document.getElementById(id);if(el&&val!=null&&val!==''&&val!==0){el.value=val;el.style.background='#E1F5EE';setTimeout(()=>{el.style.background='';},1200);}};
@@ -10360,16 +10360,31 @@ function careersHTML(s){
     + '</div></div></div>';
 }
 
+// The key the AI features check: '__set__' when the chosen AI provider
+// (DeepSeek or Gemini, Settings -> AI API Keys) has a key, from the server.
+function aiKey(){
+  var st = (typeof S !== 'undefined' && S.settings) || {};
+  return st.ai_key || st.deepseek_api_key || '';
+}
+
 function apiKeysHTML(s){
   return '<div class="card" style="margin-bottom:12px"><div class="card-head"><span style="font-weight:500">&#129302; AI API Keys</span></div><div class="card-body">'
     + '<div style="font-size:11.5px;color:var(--muted);margin-bottom:12px">Stored keys are never sent back to the browser, so these boxes always look empty. '
     + '<b>Leave a box blank to keep the key that is already saved</b> &mdash; type a new one only when you want to replace it.</div>'
+    + (function(){
+        var cur = s.ai_provider || 'auto', act = s.ai_provider_active || 'deepseek';
+        var opt = function(v, t){ return '<option value="' + v + '"' + (cur === v ? ' selected' : '') + '>' + t + '</option>'; };
+        return '<div class="fg-row"><label>AI provider (all AI features) <span style="color:#aaa;font-weight:400">&mdash; now using: <b>' + (act === 'gemini' ? 'Gemini' : 'DeepSeek') + '</b></span></label>'
+          + '<select class="inp" id="s-ai_provider">' + opt('auto', 'Auto (DeepSeek if its key is set, else Gemini)') + opt('deepseek', 'DeepSeek') + opt('gemini', 'Gemini (Google &mdash; pay by UPI)') + '</select></div>'
+          + '<div class="fg-row"><label>Gemini model <span style="color:#aaa;font-weight:400">(optional &mdash; blank = ' + (s.gemini_chat_model_default || 'gemini-flash-lite-latest') + ')</span></label>'
+          + '<input class="inp" id="s-gemini_chat_model" value="' + String(s.gemini_chat_model || '').replace(/"/g, '&quot;') + '" placeholder="' + (s.gemini_chat_model_default || 'gemini-flash-lite-latest') + '"></div>';
+      })()
     + '<div class="fg-row"><label>Claude API Key <span style="color:#aaa;font-weight:400">(optional — no feature uses it now; call analysis runs on DeepSeek)</span></label><input class="inp" id="s-claude" type="password" value="" placeholder="' + _secretPh(s.claude_api_key, 'sk-ant-...') + '"></div>'
     + '<div class="fg-row"><label>DeepSeek API Key (Naukri quick-parse &amp; bulk add) <a href="https://platform.deepseek.com/api_keys" target="_blank" style="color:#1D9E75;font-size:10px">Get key &#8599;</a></label>'
     + '<input class="inp" id="s-deepseek" type="password" value="" placeholder="' + _secretPh(s.deepseek_api_key, 'sk-...') + '"></div>'
     + '<div class="fg-row"><label>Groq API Key (call recording transcription) <a href="https://console.groq.com/keys" target="_blank" style="color:#1D9E75;font-size:10px">Get key &#8599;</a></label>'
     + '<input class="inp" id="s-groq" type="password" value="" placeholder="' + _secretPh(s.groq_api_key, 'gsk_...') + '"></div>'
-    + '<div class="fg-row"><label>Gemini API Key (AI semantic search) <a href="https://aistudio.google.com/apikey" target="_blank" style="color:#1D9E75;font-size:10px">Get key &#8599;</a></label>'
+    + '<div class="fg-row"><label>Gemini API Key (AI semantic search; all AI features when provider = Gemini) <a href="https://aistudio.google.com/apikey" target="_blank" style="color:#1D9E75;font-size:10px">Get key &#8599;</a></label>'
     + '<input class="inp" id="s-gemini" type="password" value="" placeholder="' + _secretPh(s.gemini_api_key, 'AIza...') + '"></div>'
     + '</div></div>';
 }
@@ -11462,6 +11477,7 @@ async function saveSettings(){
   put('recruiter_name','s-name');            put('company_name','s-company');
   putSecret('claude_api_key','s-claude');    putSecret('deepseek_api_key','s-deepseek');
   putSecret('groq_api_key','s-groq');        putSecret('gemini_api_key','s-gemini');
+  put('ai_provider','s-ai_provider');        put('gemini_chat_model','s-gemini_chat_model');
   put('fu1_hours','s-fu1_hours','8');        put('fu2_hours','s-fu2_hours','24');
   put('template_msg1','s-template_msg1');    put('template_fu1','s-template_fu1');
   put('template_fu2','s-template_fu2');
@@ -11878,7 +11894,7 @@ const dst=document.getElementById('ac-dest');if(dst){dst.value='mandate';acDestH
 const sr=document.getElementById('ac-source');if(sr){sr.value='manual';acSourceHint();}}
 async function parseWithDeepSeek(){
   const raw=v('ac-raw').trim();if(!raw){toast('&#9888;&#65039;','Paste content first');return;}
-  const key=S.settings.deepseek_api_key;if(!key){toast('&#128273;','Add DeepSeek API key in Settings');toggleSettings();return;}
+  const key=aiKey();if(!key){toast('&#128273;','Add an AI key (DeepSeek or Gemini) in Settings');toggleSettings();return;}
   const btn=document.getElementById('ds-btn'),stat=document.getElementById('ds-status');
   btn.textContent='&#9203; Extracting...';btn.disabled=true;stat.textContent='DeepSeek reading...';stat.style.color='#888';
   const r=await req('POST','/parse-naukri',{deepseek_api_key:key,raw});
@@ -13650,7 +13666,7 @@ let _bulkCandidates = [];
 async function parseBulkWithDeepSeek() {
   const raw = (document.getElementById('bulk-raw')?.value || '').trim();
   if (!raw) { toast('⚠️','Paste some candidates first'); return; }
-  const key = S.settings.deepseek_api_key;
+  const key = aiKey();
   if (!key) { toast('🔑','Add DeepSeek API key in Settings'); toggleSettings(); return; }
 
   const btn = document.getElementById('bulk-ds-btn');
@@ -13743,7 +13759,7 @@ async function addBulkCandidates() {
 async function handleResumeUpload(input) {
   if (!input.files || !input.files[0]) return;
   const file = input.files[0];
-  const key = S.settings.deepseek_api_key;
+  const key = aiKey();
   if (!key) { toast('🔑','Add DeepSeek API key in Settings first'); toggleSettings(); return; }
 
   const dropZone = document.getElementById('resume-drop-zone');
@@ -14786,7 +14802,7 @@ function renderCDBSingle() {
 async function parseCDBSingle() {
   var raw = (document.getElementById('cdb-raw')?.value || '').trim();
   if (!raw) { toast('ERR', 'Paste content first'); return; }
-  var key = S.settings.deepseek_api_key;
+  var key = aiKey();
   if (!key) { toast('KEY', 'Add DeepSeek API key in Settings'); toggleSettings(); return; }
   var btn = document.getElementById('cdb-ds-btn');
   var stat = document.getElementById('cdb-ds-status');
@@ -14870,7 +14886,7 @@ function renderCDBBulk() {
 async function parseCDBBulk() {
   var raw = (document.getElementById('cdb-bulk-raw')?.value || '').trim();
   if (!raw) { toast('ERR', 'Paste content first'); return; }
-  var key = S.settings.deepseek_api_key;
+  var key = aiKey();
   if (!key) { toast('KEY', 'Add DeepSeek API key in Settings'); toggleSettings(); return; }
   var btn = document.getElementById('cdb-bulk-btn');
   var stat = document.getElementById('cdb-bulk-status');
@@ -14963,7 +14979,7 @@ function renderCDBResume() {
 async function parseCDBResume(input) {
   if (!input.files || !input.files[0]) return;
   var file = input.files[0];
-  var key = S.settings.deepseek_api_key;
+  var key = aiKey();
   if (!key) { toast('KEY', 'Add DeepSeek API key in Settings'); toggleSettings(); return; }
   var stat = document.getElementById('cdb-res-status');
   var fields = document.getElementById('cdb-res-fields');
@@ -15047,7 +15063,7 @@ async function parseACResume(input) {
   if (!input.files || !input.files[0]) return;
   var file = input.files[0];
   window._acResumeFile = file;   // attached to the new candidate by addCandidateManual()
-  var key = S.settings.deepseek_api_key;
+  var key = aiKey();
   if (!key) { toast('KEY', 'Add DeepSeek API key in Settings'); toggleSettings(); return; }
   var stat = document.getElementById('ac-resume-status');
   if (stat) { stat.textContent = 'Parsing ' + file.name + '...'; stat.style.color = '#888'; }
@@ -15090,7 +15106,7 @@ async function handleResumeUpload(input) {
   if (input && input.files && input.files.length) { acUpAdd(input.files); input.value=''; return; }
   if (!input.files || !input.files.length) return;
   var files = Array.from(input.files);
-  var key = S.settings.deepseek_api_key;
+  var key = aiKey();
   if (!key) { toast('KEY', 'Add DeepSeek API key in Settings'); toggleSettings(); return; }
 
   // Single file - use existing flow
@@ -15131,7 +15147,7 @@ async function handleResumeUpload(input) {
 
 async function processResumeQueue() {
   var files = window._resumeQueue || [];
-  var key = window._resumeQueueKey || S.settings.deepseek_api_key;
+  var key = window._resumeQueueKey || aiKey();
   if (!files.length) return;
   var btn = document.getElementById('mru-run-btn');
   if (btn) { btn.textContent = 'Processing...'; btn.disabled = true; }
@@ -15220,7 +15236,7 @@ async function handleSingleResume(file, key) {
 async function parseCDBResume(input) {
   if (!input.files || !input.files.length) return;
   var files = Array.from(input.files);
-  var key = S.settings.deepseek_api_key;
+  var key = aiKey();
   if (!key) { toast('KEY', 'Add DeepSeek API key in Settings'); toggleSettings(); return; }
   input.value = '';
 
@@ -15251,7 +15267,7 @@ async function parseCDBResume(input) {
 
 async function processCDBResumeQueue() {
   var files = window._cdbResumeFiles || [];
-  var key = window._cdbResumeKey || S.settings.deepseek_api_key;
+  var key = window._cdbResumeKey || aiKey();
   var added = 0;
   for (var i = 0; i < files.length; i++) {
     var stat = document.getElementById('cdb-mru-s-' + i);

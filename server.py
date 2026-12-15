@@ -5061,12 +5061,28 @@ API_PRICING = {
     'gemini':   {'in': 0.075, 'out': 0.30},    # Gemini embed/flash (per 1M tokens)
     'groq':     {'audio_per_sec': 0.111/3600}, # Groq Whisper ~ $0.111 / audio-hour
 }
+# Gemini CHAT models (used when Settings -> AI provider = Gemini). Matched on the
+# model name; the plain 'gemini' row above stays for embeddings. Estimates (USD
+# per 1M tokens) - check https://ai.google.dev/gemini-api/docs/pricing.
+GEMINI_CHAT_PRICING = [
+    ('flash-lite', {'in': 0.30, 'out': 2.50}),
+    ('flash',      {'in': 0.75, 'out': 3.75}),
+    ('pro',        {'in': 2.00, 'out': 12.00}),
+]
+
+def _pricing_for(provider, model=''):
+    if provider == 'gemini' and model and 'embed' not in model:
+        ml = model.lower()
+        for frag, rate in GEMINI_CHAT_PRICING:
+            if frag in ml:
+                return rate
+    return API_PRICING.get(provider, {})
 
 def log_api_usage(provider, model='', input_tokens=0, output_tokens=0, audio_seconds=0, endpoint=''):
     """Record one AI API call against the current tenant, with an estimated
     cost. Fully defensive — never raises into the calling request."""
     try:
-        p = API_PRICING.get(provider, {})
+        p = _pricing_for(provider, model)
         cost = 0.0
         if audio_seconds:
             cost += float(audio_seconds) * p.get('audio_per_sec', 0)
@@ -5189,6 +5205,8 @@ def call_deepseek(api_key, payload, timeout=60, endpoint='deepseek'):
     Returns the raw requests response, so existing callers work unchanged."""
     if over_token_cap():
         raise TokenCapError()
+    if ai_provider() == 'gemini':
+        return _call_gemini_chat(api_key, payload, timeout, endpoint)
     resp = requests.post('https://api.deepseek.com/chat/completions',
         headers={'Authorization': 'Bearer ' + api_key, 'Content-Type': 'application/json'},
         json=payload, timeout=timeout)
@@ -5202,6 +5220,105 @@ def call_deepseek(api_key, payload, timeout=60, endpoint='deepseek'):
     except Exception:
         pass
     return resp
+
+# ── AI provider: DeepSeek (default) or Gemini ─────────────────────────────
+# Every AI feature calls call_deepseek(). When Settings -> AI provider is
+# "gemini" (or the AI_PROVIDER env var says so), the same OpenAI-style payload
+# goes to Gemini's OpenAI-compatible endpoint instead and the answer comes back
+# in the same shape, so no feature needs to change. get_setting('deepseek_api_key')
+# then returns the Gemini key, so every "is AI set up?" check keeps working.
+GEMINI_CHAT_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
+GEMINI_CHAT_MODEL_DEFAULT = 'gemini-flash-lite-latest'
+AI_PROVIDERS = ('deepseek', 'gemini')
+
+
+def ai_provider():
+    """'deepseek' or 'gemini'. AI_PROVIDER env var, then the ai_provider
+    setting; 'auto'/blank = DeepSeek if its key is set, else Gemini if its key
+    is set, else DeepSeek."""
+    choice = (os.environ.get('AI_PROVIDER', '').strip().lower()
+              or (_get_setting_raw('ai_provider', '') or '').strip().lower())
+    if choice in AI_PROVIDERS:
+        return choice
+    if (_get_setting_raw('deepseek_api_key', '') or '').strip():
+        return 'deepseek'
+    if (_get_setting_raw('gemini_api_key', '') or '').strip():
+        return 'gemini'
+    return 'deepseek'
+
+
+def gemini_chat_model():
+    return ((os.environ.get('GEMINI_CHAT_MODEL', '').strip()
+             or (_get_setting_raw('gemini_chat_model', '') or '').strip())
+            or GEMINI_CHAT_MODEL_DEFAULT)
+
+
+class _FakeResp:
+    """Stands in for a requests response when we must rewrite Gemini's body."""
+    def __init__(self, status_code, body, text=''):
+        self.status_code = status_code
+        self._body = body
+        self.text = text or json.dumps(body)
+        self.ok = 200 <= status_code < 300
+        self.headers = {}
+    def json(self):
+        return self._body
+    def raise_for_status(self):
+        if not self.ok:
+            raise requests.HTTPError('%s error from Gemini' % self.status_code, response=self)
+
+
+def _call_gemini_chat(api_key, payload, timeout=60, endpoint='deepseek'):
+    """Send a DeepSeek-style chat payload to Gemini; return a response whose
+    .json() is in the OpenAI/DeepSeek shape (choices[0].message.content)."""
+    key = (_get_setting_raw('gemini_api_key', '') or '').strip() or (api_key or '').strip()
+    model = gemini_chat_model()
+    p = {k: v for k, v in (payload or {}).items()
+         if k not in ('frequency_penalty', 'presence_penalty', 'logprobs', 'top_logprobs')}
+    p['model'] = model
+    p.setdefault('reasoning_effort', 'none')    # no hidden "thinking" tokens
+    hdrs = {'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'}
+
+    def _post(body):
+        return requests.post(GEMINI_CHAT_URL, headers=hdrs, json=body, timeout=timeout)
+
+    resp = _post(p)
+    if resp.status_code == 400 and 'reasoning_effort' in p and 'reasoning' in (resp.text or '').lower():
+        p.pop('reasoning_effort', None)          # model cannot switch thinking off
+        resp = _post(p)
+    try:
+        data = resp.json()
+    except Exception:
+        return resp
+    if isinstance(data, list):                    # Gemini sends errors as [{"error": ...}]
+        data = data[0] if data and isinstance(data[0], dict) else {'error': {'message': resp.text}}
+        resp = _FakeResp(resp.status_code, data, resp.text)
+    # Thinking used up the whole budget and left no answer: try once with more room.
+    try:
+        ch = (data.get('choices') or [{}])[0]
+        if (resp.status_code == 200 and ch.get('finish_reason') == 'length'
+                and not ((ch.get('message') or {}).get('content') or '').strip()):
+            p['max_tokens'] = int(p.get('max_tokens') or 1000) * 2 + 1024
+            resp = _post(p)
+            data = resp.json()
+            if isinstance(data, list):
+                data = data[0] if data else {}
+                resp = _FakeResp(resp.status_code, data)
+    except Exception:
+        pass
+    try:
+        u = (data or {}).get('usage') or {}
+        if u:
+            pt = int(u.get('prompt_tokens') or 0)
+            ct = int(u.get('completion_tokens') or 0)
+            tt = int(u.get('total_tokens') or 0)
+            log_api_usage('gemini', model, input_tokens=pt,
+                          output_tokens=max(ct, tt - pt),   # thinking is billed as output
+                          endpoint=endpoint)
+    except Exception:
+        pass
+    return resp
+
 
 def parse_json(text):
     text = text.strip()
@@ -8112,7 +8229,7 @@ def _seal_existing_secrets(conn):
         print('[secrets] start-up encryption skipped:', e)
 
 
-def get_setting(key, default=''):
+def _get_setting_raw(key, default=''):
     # Env var takes priority for sensitive keys (see _ENV_KEY_MAP)
     env_name = _ENV_KEY_MAP.get(key)
     if env_name:
@@ -8146,6 +8263,15 @@ def get_setting(key, default=''):
     row = conn.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
     conn.close()
     return unseal_secret(row['value'] if row else '') or default
+
+
+def get_setting(key, default=''):
+    # With Gemini chosen as the AI provider, the "DeepSeek key" every AI
+    # feature asks for is the Gemini key (see ai_provider / call_deepseek).
+    if key == 'deepseek_api_key' and ai_provider() == 'gemini':
+        return _get_setting_raw('gemini_api_key', default)
+    return _get_setting_raw(key, default)
+
 
 def set_setting(key, value):
     """Write a setting. Per-tenant keys go to this company's own row; global
@@ -13446,6 +13572,16 @@ def get_settings():
     # Ensure workflow_mode is always present so the UI can branch on it.
     if 'workflow_mode' not in out or not out.get('workflow_mode'):
         out['workflow_mode'] = 'agency'
+    # AI provider: which one runs, and whether its key is set (DB or env), so
+    # the UI's "add the key first" checks work for DeepSeek and Gemini alike.
+    try:
+        out['ai_provider_active'] = ai_provider()
+        out['ai_key'] = '__set__' if (get_setting('deepseek_api_key') or '').strip() else ''
+        out.setdefault('ai_provider', 'auto')
+        out.setdefault('gemini_chat_model', '')
+        out['gemini_chat_model_default'] = GEMINI_CHAT_MODEL_DEFAULT
+    except Exception:
+        pass
     return jsonify(out)
 
 def _settings_key_is_secret(k):
