@@ -370,25 +370,25 @@ def split_by_lines(text, spans):
     return out
 
 
-@bp.route('/split', methods=['POST', 'OPTIONS'])
-@ns._ext_route
-def assistant_split():
+def split_page(core, raw):
+    """Pasted Naukri search-results page -> candidate cards. The single
+    implementation behind POST /api/assistant/split and the Screen Naukri
+    Page (modules/screen_page.py). Returns {profiles, count, expected,
+    recovered, warnings}; raises naukri_screen.ScreenError."""
     from concurrent.futures import ThreadPoolExecutor
     from flask import copy_current_request_context
     from modules import card_facts as cf
-    core = _core()
-    d = request.get_json(silent=True) or {}
-    raw = str(d.get('text') or '')
+    raw = str(raw or '')
     truncated = len(raw) > MAX_SPLIT_CHARS
     text = ns.redact(raw[:MAX_SPLIT_CHARS])
     lines = text.split('\n')
     if len(text) < 80:
-        return ns._err('Paste the whole search results page (Ctrl+A, Ctrl+C on the page).', 400)
+        raise ns.ScreenError('Paste the whole search results page (Ctrl+A, Ctrl+C on the page).', 400)
     key = ns._deepseek_key(core)
     if not key:
-        return jsonify({'ok': False, 'kind': 'nokey', 'error': 'The DeepSeek API key is not set in HireLab Settings.'}), 400
+        raise ns.ScreenError('The DeepSeek API key is not set in HireLab Settings.', 400, kind='nokey')
     if not ns._rate_ok('assistant-split', ns.real_user_id(), 60):
-        return ns._err('Too many requests — wait a minute and try again.', 429)
+        raise ns.ScreenError('Too many requests — wait a minute and try again.', 429)
 
     windows = chunk_windows(len(lines))
 
@@ -411,7 +411,7 @@ def assistant_split():
         try:
             spans = one(windows[0])
         except Exception as exc:
-            return ns._ai_error(core, exc)
+            raise ns.ScreenError(*ns.ai_error_info(exc))
     else:
         # Each window gets its OWN copy of the request context. One shared
         # copy pushed from several threads at once breaks Flask's context
@@ -432,7 +432,7 @@ def assistant_split():
                     last_exc = exc
                 spans.extend(got)
         if failed == len(windows):
-            return ns._ai_error(core, last_exc)
+            raise ns.ScreenError(*ns.ai_error_info(last_exc))
 
     spans = tidy_spans(spans, len(lines))
     anchors = cf.anchor_lines(text)
@@ -441,7 +441,7 @@ def assistant_split():
         spans = tidy_spans(spans + recovered, len(lines))
     profiles = split_by_lines(text, spans)
     if not profiles:
-        return ns._err('No candidate profiles were found in the pasted text. Copy the whole results page and try again.', 422)
+        raise ns.ScreenError('No candidate profiles were found in the pasted text. Copy the whole results page and try again.', 422)
     expected = len(anchors) if len(anchors) >= 3 else None
     warn = []
     if truncated:
@@ -451,8 +451,19 @@ def assistant_split():
     if expected and len(profiles) < expected:
         warn.append('Found %d profiles but the page seems to have about %d. Check that you copied the whole page.'
                     % (len(profiles), expected))
-    return jsonify({'ok': True, 'profiles': profiles, 'count': len(profiles), 'expected': expected,
-                    'recovered': len(recovered), 'warnings': warn})
+    return {'profiles': profiles, 'count': len(profiles), 'expected': expected,
+            'recovered': len(recovered), 'warnings': warn}
+
+
+@bp.route('/split', methods=['POST', 'OPTIONS'])
+@ns._ext_route
+def assistant_split():
+    d = request.get_json(silent=True) or {}
+    try:
+        out = split_page(_core(), d.get('text'))
+    except ns.ScreenError as e:
+        return e.response()
+    return jsonify(dict(ok=True, **out))
 
 
 # ══════════════════════════════════════════════════════════════════════════
