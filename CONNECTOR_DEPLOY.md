@@ -1,0 +1,34 @@
+# Claude connector inside the ATS (Dec 2026)
+
+The Claude / Duet connector (MCP) now runs inside the main ATS service at
+`/connector/mcp`. The separate `hirelab-mcp` Render service and repo are no
+longer needed once you switch over.
+
+## Why
+
+* One copy of `mcp_server.py`: no more stale copy in the `hirelab-mcp` repo.
+* Tools call the ATS in process: no second HTTPS hop, no second cold start.
+* Same safety: the connector signs in as the service account and goes through
+  the real ATS routes, so login checks and company isolation still apply.
+
+## Switch over
+
+1. On the **ATS** Render service (`hirelab-screener`) add these environment
+   variables (copy the values from the `hirelab-mcp` service):
+   * `MCP_SECRET`
+   * `ATS_USERNAME`, `ATS_PASSWORD`
+   * `MCP_ALLOW_WRITES`, `MCP_ALLOW_MEMORY_WRITES` (if you had them)
+   * `ATS_BASE_URL` is not needed.
+2. Deploy. The log shows `[connector] Claude connector mounted at /connector/mcp`.
+3. Open `https://<ats-host>/connector/health`: `status` should be `ok`,
+   `version` `1.5.0`.
+4. In Claude (claude.ai, Settings, Connectors) remove the old HireLab connector
+   and add a custom connector with URL `https://<ats-host>/connector/mcp`.
+   Sign in with `MCP_SECRET`. Start a new chat so Duet sees the tools.
+5. After a few days of normal use, suspend the `hirelab-mcp` Render service.
+
+Without `MCP_SECRET` on the ATS, nothing is mounted (all `/connector/*` paths 404).
+
+## Tests
+
+`pytest test_mcp_connector.py test_mcp_server.py test_mcp_memory.py -q`

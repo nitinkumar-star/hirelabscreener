@@ -26993,6 +26993,14 @@ try:
 except Exception as _reset_err:
     print(f'Reset warning: {_reset_err}')
 
+# ── Claude connector (MCP) served by the ATS itself at /connector/mcp ───────
+# Mounted only when MCP_SECRET is set. See modules/mcp_connector.py.
+try:
+    from modules.mcp_connector import register as _register_mcp_connector
+    _register_mcp_connector(app)
+except Exception as _mcp_err:
+    print(f'[connector] not mounted: {_mcp_err!r}')
+
 if __name__ == '__main__':
     check_timers()
     print('Local server: http://localhost:' + str(os.environ.get('PORT', 5000)))

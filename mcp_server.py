@@ -26,8 +26,13 @@ Environment variables (set these in Render — never hard-code):
                              (not set = same as MCP_ALLOW_WRITES)
     PORT           provided automatically by Render
 
-Connector URL you paste into Claude.ai:
-    https://<your-mcp-service>.onrender.com/<MCP_SECRET>/mcp
+Two ways to run it (same tools, same sign-in):
+  * Inside the ATS (recommended): modules/mcp_connector.py mounts this logic on
+    the ATS's own Flask app when MCP_SECRET is set there. Connector URL:
+        https://<ats-host>/connector/mcp
+    Tools then reach the ATS in process (no ATS_BASE_URL, no extra hop).
+  * Standalone (old separate Render service): python mcp_server.py. Connector URL:
+        https://<your-mcp-service>.onrender.com/mcp
 
 This file has no MCP SDK dependency on purpose — it implements just the small
 slice of the Streamable HTTP + JSON-RPC protocol that Claude needs, so it stays
@@ -46,10 +51,19 @@ import re
 import threading
 from urllib.parse import urlencode
 
-import httpx
-from starlette.applications import Starlette
-from starlette.routing import Route
-from starlette.responses import JSONResponse, Response, HTMLResponse, RedirectResponse, PlainTextResponse
+# httpx and Starlette are needed only by the standalone server (python
+# mcp_server.py, the old separate Render service). Inside the ATS itself
+# (modules/mcp_connector.py) neither is used, so both are optional.
+try:
+    import httpx
+except ImportError:          # pragma: no cover - only when run inside the ATS
+    httpx = None
+try:
+    from starlette.applications import Starlette
+    from starlette.routing import Route
+    from starlette.responses import JSONResponse, Response, HTMLResponse, RedirectResponse, PlainTextResponse
+except ImportError:          # pragma: no cover
+    Starlette = None
 
 # ── Config ──────────────────────────────────────────────────────────────────
 ATS_BASE_URL = (os.environ.get("ATS_BASE_URL") or "").rstrip("/")
@@ -82,17 +96,41 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.4.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.5.0"}
+
+
+class ATSHTTPError(Exception):
+    """An ATS reply with status >= 400, for clients that are not httpx (the
+    in-process client in modules/mcp_connector.py). Shaped like
+    httpx.HTTPStatusError: e.response.status_code and e.response.json()."""
+
+    class _Resp(object):
+        def __init__(self, status_code, body):
+            self.status_code = status_code
+            self._body = body or b""
+
+        def json(self):
+            raw = self._body.decode("utf-8", "ignore") if isinstance(self._body, bytes) else self._body
+            return json.loads(raw)
+
+    def __init__(self, status_code, body=b""):
+        super().__init__(f"ATS returned {status_code}")
+        self.response = self._Resp(status_code, body)
+
+
+HTTP_ERRORS = (ATSHTTPError,) + ((httpx.HTTPStatusError,) if httpx is not None else ())
 
 
 # ── ATS client (holds a session cookie, re-logins on expiry) ────────────────
 class ATS:
     def __init__(self):
-        self._client = httpx.Client(base_url=ATS_BASE_URL, timeout=45.0, follow_redirects=True)
+        self._client = None          # made on first use, so importing needs no httpx
         self._lock = threading.Lock()
         self._logged_in = False
 
     def _login(self):
+        if self._client is None:
+            self._client = httpx.Client(base_url=ATS_BASE_URL, timeout=45.0, follow_redirects=True)
         r = self._client.post("/api/auth/login",
                               json={"username": ATS_USERNAME, "password": ATS_PASSWORD})
         if r.status_code != 200:
@@ -523,7 +561,7 @@ def _mem(method, path, params=None, payload=None):
             out = ats.put(path, payload)
         else:
             out = ats.post(path, payload)
-    except httpx.HTTPStatusError as e:
+    except HTTP_ERRORS as e:
         code = e.response.status_code
         msg = ""
         try:
@@ -1112,7 +1150,7 @@ def _handle_rpc(msg):
             out = tool["handler"](**args)
             text = json.dumps(out, ensure_ascii=False, indent=2, default=str)
             return _rpc_result(req_id, {"content": [{"type": "text", "text": text}]})
-        except httpx.HTTPStatusError as e:
+        except HTTP_ERRORS as e:
             detail = ""
             if 400 <= e.response.status_code < 500 and e.response.status_code not in (401, 403):
                 try:
@@ -1138,6 +1176,11 @@ def _handle_rpc(msg):
 # for MCP_SECRET once; on success Claude receives a signed bearer token. All
 # codes/tokens are HMAC-signed with MCP_SECRET (no server-side state, so they
 # survive restarts; changing MCP_SECRET instantly revokes everything).
+#
+# The functions below take plain values and return plain values, so the same
+# logic serves two web frameworks: the standalone Starlette app at the bottom of
+# this file (prefix "") and the ATS's own Flask app (modules/mcp_connector.py,
+# prefix "/connector"). `prefix` is the path the connector's routes sit under.
 
 def _b64u(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).decode().rstrip("=")
@@ -1151,6 +1194,8 @@ def _sign(kind: str, payload: dict) -> str:
     return f"{raw}.{sig}"
 
 def _verify(kind: str, token: str):
+    if not MCP_SECRET:           # no secret = nothing can be verified (an empty HMAC key is forgeable)
+        return None
     try:
         raw, sig = token.split(".", 1)
         expect = _b64u(hmac.new(MCP_SECRET.encode(), f"{kind}:{raw}".encode(), hashlib.sha256).digest())
@@ -1163,56 +1208,45 @@ def _verify(kind: str, token: str):
     except Exception:
         return None
 
-def _base_url(request):
+
+def public_base(headers, fallback_host=""):
+    """The public https://host the connector is reached at."""
     if os.environ.get("PUBLIC_BASE_URL"):
         return os.environ["PUBLIC_BASE_URL"].rstrip("/")
-    proto = request.headers.get("x-forwarded-proto", "https")
-    host = request.headers.get("host", request.url.hostname)
+    proto = headers.get("x-forwarded-proto", "https")
+    host = headers.get("host", fallback_host)
     return f"{proto}://{host}"
 
 
-async def _form_data(request):
-    """Parse an application/x-www-form-urlencoded body WITHOUT needing the
-    python-multipart package (which Starlette's request.form() would require)."""
-    from urllib.parse import parse_qsl
-    raw = (await request.body()).decode("utf-8", "ignore")
-    return dict(parse_qsl(raw, keep_blank_values=True))
+def protected_resource_meta(base, prefix=""):
+    return {"resource": f"{base}{prefix}/mcp", "authorization_servers": [f"{base}{prefix}"]}
 
 
-async def oauth_protected_resource(request):
-    base = _base_url(request)
-    return JSONResponse({
-        "resource": f"{base}/mcp",
-        "authorization_servers": [base],
-    })
-
-async def oauth_authorization_server(request):
-    base = _base_url(request)
-    return JSONResponse({
-        "issuer": base,
-        "authorization_endpoint": f"{base}/authorize",
-        "token_endpoint": f"{base}/token",
-        "registration_endpoint": f"{base}/register",
+def auth_server_meta(base, prefix=""):
+    root = f"{base}{prefix}"
+    return {
+        "issuer": root,
+        "authorization_endpoint": f"{root}/authorize",
+        "token_endpoint": f"{root}/token",
+        "registration_endpoint": f"{root}/register",
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
-    })
+    }
 
-async def oauth_register(request):
-    # Dynamic Client Registration (RFC 7591). We accept any client.
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    client_id = "hirelab-" + secrets.token_hex(8)
-    return JSONResponse({
-        "client_id": client_id,
+
+def register_client(body):
+    """Dynamic Client Registration (RFC 7591). We accept any client."""
+    body = body if isinstance(body, dict) else {}
+    return {
+        "client_id": "hirelab-" + secrets.token_hex(8),
         "redirect_uris": body.get("redirect_uris", []),
         "token_endpoint_auth_method": "none",
         "grant_types": ["authorization_code"],
         "response_types": ["code"],
-    }, status_code=201)
+    }
+
 
 _AUTHORIZE_FORM = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1225,9 +1259,9 @@ p{{color:#6b5a50;font-size:13px;line-height:1.5;margin:0 0 16px}}
 input{{width:100%;padding:11px 12px;border:1px solid #d9b99f;border-radius:8px;font-size:14px;box-sizing:border-box}}
 button{{width:100%;margin-top:12px;padding:11px;background:#7a3b12;color:#fff;border:0;border-radius:8px;
 font-size:14px;font-weight:600;cursor:pointer}}.err{{color:#b3261e;font-size:12px;margin-top:8px}}</style></head>
-<body><form class="card" method="POST" action="/authorize">
+<body><form class="card" method="POST" action="{action}">
 <h1>Connect HireLab Screener</h1>
-<p>Enter your connector secret to let Claude access your ATS. This is the MCP_SECRET you set in Render.</p>
+<p>Enter your connector secret to let Claude access your ATS. This is the MCP_SECRET set in Render.</p>
 <input type="password" name="secret" placeholder="Connector secret" autofocus autocomplete="off">
 {hidden}{error}
 <button type="submit">Authorize</button></form></body></html>"""
@@ -1245,103 +1279,149 @@ def _hidden_inputs(params):
         f'<input type="hidden" name="{_html.escape(k, quote=True)}" value="{_html.escape(v, quote=True)}">'
         for k, v in params.items())
 
-async def oauth_authorize(request):
-    if request.method == "GET":
-        params = _authorize_params(request.query_params)
-        if not _redirect_ok(params.get("redirect_uri", "")):
-            return PlainTextResponse("This connector only works from Claude (unknown redirect_uri).", status_code=400)
-        return HTMLResponse(_AUTHORIZE_FORM.format(hidden=_hidden_inputs(params), error=""))
 
-    form = await _form_data(request)
-    params = _authorize_params(form)
+def authorize(method, source, prefix=""):
+    """The sign-in step. `source` is the query (GET) or the posted form (POST).
+    Returns (status, kind, content): kind is "html", "text" or "redirect"
+    (content is then the Location URL)."""
+    params = _authorize_params(source)
     if not _redirect_ok(params.get("redirect_uri", "")):
-        return PlainTextResponse("This connector only works from Claude (unknown redirect_uri).", status_code=400)
-    secret_ok = hmac.compare_digest((form.get("secret") or ""), MCP_SECRET) and bool(MCP_SECRET)
+        return 400, "text", "This connector only works from Claude (unknown redirect_uri)."
+    action = f"{prefix}/authorize"
+    if method == "GET":
+        return 200, "html", _AUTHORIZE_FORM.format(action=action, hidden=_hidden_inputs(params), error="")
+    secret_ok = bool(MCP_SECRET) and hmac.compare_digest((source.get("secret") or ""), MCP_SECRET)
     if not secret_ok:
-        return HTMLResponse(
-            _AUTHORIZE_FORM.format(hidden=_hidden_inputs(params), error='<div class="err">Wrong secret. Try again.</div>'),
-            status_code=401)
-    redirect_uri = params.get("redirect_uri")
-    if not redirect_uri:
-        return PlainTextResponse("missing redirect_uri", status_code=400)
-    code = _sign("code", {
-        "cc": params.get("code_challenge", ""),
-        "exp": time.time() + 300,   # 5 min
-    })
+        return 401, "html", _AUTHORIZE_FORM.format(
+            action=action, hidden=_hidden_inputs(params),
+            error='<div class="err">Wrong secret. Try again.</div>')
+    redirect_uri = params["redirect_uri"]
+    code = _sign("code", {"cc": params.get("code_challenge", ""), "exp": time.time() + 300})  # 5 min
     q = {"code": code}
     if params.get("state"):
         q["state"] = params["state"]
     sep = "&" if "?" in redirect_uri else "?"
-    return RedirectResponse(f"{redirect_uri}{sep}{urlencode(q)}", status_code=302)
+    return 302, "redirect", f"{redirect_uri}{sep}{urlencode(q)}"
 
-async def oauth_token(request):
-    form = await _form_data(request)
-    code = form.get("code", "")
-    verifier = form.get("code_verifier", "")
-    data = _verify("code", code)
+
+def token_exchange(form):
+    """Swap a sign-in code (with its PKCE verifier) for a 30-day bearer token.
+    Returns (status, json_dict)."""
+    data = _verify("code", form.get("code", ""))
     if not data:
-        return JSONResponse({"error": "invalid_grant"}, status_code=400)
-    # PKCE S256 check
+        return 400, {"error": "invalid_grant"}
     cc = data.get("cc", "")
-    if cc:
-        calc = _b64u(hashlib.sha256(verifier.encode()).digest())
+    if cc:   # PKCE S256 check
+        calc = _b64u(hashlib.sha256((form.get("code_verifier", "")).encode()).digest())
         if not hmac.compare_digest(calc, cc):
-            return JSONResponse({"error": "invalid_grant", "error_description": "PKCE failed"}, status_code=400)
+            return 400, {"error": "invalid_grant", "error_description": "PKCE failed"}
     access = _sign("token", {"exp": time.time() + 30 * 24 * 3600})   # 30 days
-    return JSONResponse({"access_token": access, "token_type": "Bearer", "expires_in": 30 * 24 * 3600})
+    return 200, {"access_token": access, "token_type": "Bearer", "expires_in": 30 * 24 * 3600}
 
 
-def _bearer_ok(request):
-    auth = request.headers.get("authorization", "")
+def bearer_ok(auth_header):
+    auth = auth_header or ""
     if not auth.lower().startswith("bearer "):
         return False
     return _verify("token", auth[7:].strip()) is not None
 
 
-# ── HTTP endpoints ──────────────────────────────────────────────────────────
-async def mcp_endpoint(request):
-    if not _bearer_ok(request):
-        base = _base_url(request)
-        return JSONResponse(
-            {"error": "unauthorized"}, status_code=401,
-            headers={"WWW-Authenticate": f'Bearer resource_metadata="{base}/.well-known/oauth-protected-resource"'})
+def unauthorized_header(base, prefix=""):
+    return {"WWW-Authenticate":
+            f'Bearer resource_metadata="{base}/.well-known/oauth-protected-resource{prefix}/mcp"'}
+
+
+def handle_mcp_body(body):
+    """One POST to the MCP endpoint, already JSON-decoded (None = bad JSON).
+    Returns (status, json_or_None): None means reply 202 with no body."""
+    if body is None:
+        return 400, _rpc_error(None, -32700, "Parse error")
+    if isinstance(body, list):
+        responses = [r for r in (_handle_rpc(m) for m in body) if r is not None]
+        return (200, responses) if responses else (202, None)
+    resp = _handle_rpc(body)
+    return (202, None) if resp is None else (200, resp)
+
+
+def health_info(ats_ready):
+    return {"status": "ok" if (ats_ready and MCP_SECRET) else "misconfigured",
+            "version": SERVER_INFO["version"],
+            "secret_set": bool(MCP_SECRET),
+            "writes_enabled": ALLOW_WRITES,
+            "memory_writes_enabled": ALLOW_MEMORY_WRITES}
+
+
+# ── Standalone server (Starlette) ───────────────────────────────────────────
+# Kept so the old separate Render service still runs during the move. The ATS
+# now serves the same connector itself at /connector/mcp (modules/mcp_connector.py).
+async def _form_data(request):
+    """Parse an application/x-www-form-urlencoded body WITHOUT needing the
+    python-multipart package (which Starlette's request.form() would require)."""
+    from urllib.parse import parse_qsl
+    raw = (await request.body()).decode("utf-8", "ignore")
+    return dict(parse_qsl(raw, keep_blank_values=True))
+
+
+def _base_url(request):
+    return public_base(request.headers, request.url.hostname)
+
+
+async def oauth_protected_resource(request):
+    return JSONResponse(protected_resource_meta(_base_url(request)))
+
+async def oauth_authorization_server(request):
+    return JSONResponse(auth_server_meta(_base_url(request)))
+
+async def oauth_register(request):
     try:
         body = await request.json()
     except Exception:
-        return JSONResponse(_rpc_error(None, -32700, "Parse error"), status_code=400)
+        body = {}
+    return JSONResponse(register_client(body), status_code=201)
 
-    if isinstance(body, list):
-        responses = [r for r in (_handle_rpc(m) for m in body) if r is not None]
-        if not responses:
-            return Response(status_code=202)
-        return JSONResponse(responses)
+async def oauth_authorize(request):
+    source = request.query_params if request.method == "GET" else await _form_data(request)
+    status, kind, content = authorize(request.method, source)
+    if kind == "redirect":
+        return RedirectResponse(content, status_code=status)
+    if kind == "html":
+        return HTMLResponse(content, status_code=status)
+    return PlainTextResponse(content, status_code=status)
 
-    resp = _handle_rpc(body)
-    if resp is None:
-        return Response(status_code=202)
-    return JSONResponse(resp)
+async def oauth_token(request):
+    status, out = token_exchange(await _form_data(request))
+    return JSONResponse(out, status_code=status)
+
+
+async def mcp_endpoint(request):
+    if not bearer_ok(request.headers.get("authorization", "")):
+        return JSONResponse({"error": "unauthorized"}, status_code=401,
+                            headers=unauthorized_header(_base_url(request)))
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    status, out = handle_mcp_body(body)
+    return Response(status_code=202) if out is None else JSONResponse(out, status_code=status)
 
 
 async def health(request):
-    ok = bool(ATS_BASE_URL and ATS_USERNAME and ATS_PASSWORD and MCP_SECRET)
-    return JSONResponse({"status": "ok" if ok else "misconfigured",
-                         "version": SERVER_INFO["version"],
-                         "ats_url_set": bool(ATS_BASE_URL),
-                         "secret_set": bool(MCP_SECRET),
-                         "writes_enabled": ALLOW_WRITES,
-                         "memory_writes_enabled": ALLOW_MEMORY_WRITES})
+    info = health_info(bool(ATS_BASE_URL and ATS_USERNAME and ATS_PASSWORD))
+    info["ats_url_set"] = bool(ATS_BASE_URL)
+    return JSONResponse(info)
 
 
-app = Starlette(routes=[
-    Route("/health", health, methods=["GET"]),
-    Route("/.well-known/oauth-protected-resource", oauth_protected_resource, methods=["GET"]),
-    Route("/.well-known/oauth-protected-resource/mcp", oauth_protected_resource, methods=["GET"]),
-    Route("/.well-known/oauth-authorization-server", oauth_authorization_server, methods=["GET"]),
-    Route("/register", oauth_register, methods=["POST"]),
-    Route("/authorize", oauth_authorize, methods=["GET", "POST"]),
-    Route("/token", oauth_token, methods=["POST"]),
-    Route("/mcp", mcp_endpoint, methods=["POST"]),
-])
+if Starlette is not None:
+    app = Starlette(routes=[
+        Route("/health", health, methods=["GET"]),
+        Route("/.well-known/oauth-protected-resource", oauth_protected_resource, methods=["GET"]),
+        Route("/.well-known/oauth-protected-resource/mcp", oauth_protected_resource, methods=["GET"]),
+        Route("/.well-known/oauth-authorization-server", oauth_authorization_server, methods=["GET"]),
+        Route("/register", oauth_register, methods=["POST"]),
+        Route("/authorize", oauth_authorize, methods=["GET", "POST"]),
+        Route("/token", oauth_token, methods=["POST"]),
+        Route("/mcp", mcp_endpoint, methods=["POST"]),
+    ])
 
 
 if __name__ == "__main__":
