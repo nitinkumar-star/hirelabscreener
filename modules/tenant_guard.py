@@ -94,6 +94,7 @@ _RULES = [(re.compile(p), t, c) for p, t, c in [
     # meetings
     (r'^/api/scheduler/meetings/(\d+)(/|$)', 'meetings', 'company_id'),
     (r'^/api/google/meetings/(\d+)(/|$)', 'meetings', 'company_id'),
+    (r'^/api/call-desk/tasks/(\d+)(/|$)', 'call_tasks', 'company_id'),
     # money
     (r'^/api/invoices/(\d+)(/|$)', 'invoices', 'owner_id'),
     (r'^/api/expenses/(\d+)(/|$)', 'expenses', 'owner_id'),

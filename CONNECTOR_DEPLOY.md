@@ -21,7 +21,7 @@ longer needed once you switch over.
    * `ATS_BASE_URL` is not needed.
 2. Deploy. The log shows `[connector] Claude connector mounted at /connector/mcp`.
 3. Open `https://<ats-host>/connector/health`: `status` should be `ok`,
-   `version` `1.5.0`.
+   `version` `1.6.0`.
 4. In Claude (claude.ai, Settings, Connectors) remove the old HireLab connector
    and add a custom connector with URL `https://<ats-host>/connector/mcp`.
    Sign in with `MCP_SECRET`. Start a new chat so Duet sees the tools.
@@ -32,3 +32,14 @@ Without `MCP_SECRET` on the ATS, nothing is mounted (all `/connector/*` paths 40
 ## Tests
 
 `pytest test_mcp_connector.py test_mcp_server.py test_mcp_memory.py -q`
+
+## Personal sign-in (1.6.0)
+
+Each person adds `https://<your ATS>/connector/mcp` in their own Claude and signs in with their
+**own ATS username and password**. Claude then sees only their positions, and profiles it adds
+carry their name. A new password or a closed account ends the connection at once.
+
+- Adding profiles needs `MCP_ALLOW_WRITES=true` (as before). It applies to everyone who connects.
+- The connector secret still works, under "Use the connector secret instead". It gives the
+  service account's full access, so do not hand it to sourcers.
+- This works only on the ATS address above, not on the older separate `hirelab-mcp` service.

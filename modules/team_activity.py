@@ -157,6 +157,7 @@ ACTION_ROUTES = [
     ('POST', re.compile(_CAND + r'add-to-job/?$'), 'add_to_job'),
     ('POST', re.compile(r'^/api/push-call/?$'), 'call'),
     ('POST', re.compile(r'^/api/hotlist/(mine/)?outcome/?$'), 'call'),
+    ('POST', re.compile(r'^/api/call-desk/tasks/(\d+)/outcome/?$'), 'call'),
     ('POST', re.compile(r'^/api/extension/push/?$'), 'cv_push'),
 ]
 CONTACT_KINDS = ('whatsapp', 'email', 'call')
@@ -189,6 +190,9 @@ def _record_action(resp):
                 cid = int((request.get_json(silent=True) or {}).get('candidate_id') or 0)
             conn = get_db()
             try:
+                if kind == 'call' and path.startswith('/api/call-desk/'):
+                    r = conn.execute('SELECT candidate_id FROM call_tasks WHERE id=?', (int(m.group(1)),)).fetchone()
+                    cid = int(r[0] or 0) if r else 0
                 conn.execute('INSERT INTO team_events (company_id, user_id, kind, candidate_id, created_at) VALUES (?,?,?,?,?)',
                              (int(effective_company_id() or 0), uid, kind, cid,
                               now_ist().strftime('%Y-%m-%dT%H:%M:%S')))
@@ -202,7 +206,7 @@ def _record_action(resp):
 
 
 # ── heartbeat script on every app page ───────────────────────────────────
-APP_PAGES = re.compile(r'^/(|index\.html|v2|jobmail|talent-pool|newsletter|hotlist|my-calls|reengage|backup|schedule|'
+APP_PAGES = re.compile(r'^/(|index\.html|v2|jobmail|talent-pool|newsletter|hotlist|my-calls|call-desk|reengage|backup|schedule|'
                        r'orgmap|admin/storage|finance|team-activity)/?$')
 _TAG = b'<script src="/team-ping.js" defer></script>'
 

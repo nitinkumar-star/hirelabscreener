@@ -23670,6 +23670,23 @@ def parse_naukri_bulk():
     return jsonify({'ok': True, 'candidates': parsed, 'count': len(parsed)})
 
 # ── Bulk Add Candidates ────────────────────────────────────────────────────────
+def _find_same_person(conn, company_id, phone, email):
+    """This company's candidate rows with the same phone (last 10 digits) or e-mail."""
+    ph = _wa_norm_phone10(str(phone or ''))
+    em = str(email or '').strip().lower()
+    out = {}
+    if '@' in em:
+        for r in conn.execute("SELECT id, mandate_id, stage FROM candidates WHERE owner_id=? "
+                              "AND LOWER(TRIM(COALESCE(email,'')))=?", (company_id, em)):
+            out[r['id']] = dict(r)
+    if len(ph) == 10:
+        for r in conn.execute("SELECT id, mandate_id, stage, phone FROM candidates WHERE owner_id=? "
+                              "AND COALESCE(phone,'') LIKE ?", (company_id, '%' + ph[-4:] + '%')):
+            if _wa_norm_phone10(r['phone']) == ph:
+                out[r['id']] = {'id': r['id'], 'mandate_id': r['mandate_id'], 'stage': r['stage']}
+    return list(out.values())
+
+
 @app.route('/api/mandates/<int:mid>/candidates/bulk', methods=['POST'])
 @login_required
 def bulk_add_candidates(mid):
@@ -23684,10 +23701,19 @@ def bulk_add_candidates(mid):
 
     added = 0
     ids = []
+    # Same phone or e-mail already on THIS position -> not added again (Claude and
+    # paste-in lists used to create a second card). Known from another position ->
+    # added, linked to that person, and reported so the sourcer can check first.
+    skipped, known = [], []
     for cand in candidates:
         name    = str(cand.get('name') or '').strip()
         company = str(cand.get('company') or '').strip()
         if not name: continue
+        same = _find_same_person(conn, m['owner_id'], cand.get('phone'), cand.get('email'))
+        here = next((s for s in same if s['mandate_id'] == mid), None)
+        if here:
+            skipped.append({'name': name, 'reason': 'Already on this position', 'candidate_id': here['id'], 'stage': here['stage']})
+            continue
         c.execute(
             'INSERT INTO candidates (mandate_id,name,company,designation,experience,ctc_current,'
             'ctc_expected,notice_period,location,phone,email,career_summary,key_skills,'
@@ -23701,11 +23727,14 @@ def bulk_add_candidates(mid):
         cid = c.lastrowid
         c.execute('INSERT INTO stage_history (candidate_id,from_stage,to_stage,note,created_at) VALUES (?,?,?,?,?)',
                   (cid, '', 'Screening', 'Bulk added to pipeline', ts()))
+        if same:
+            _link_to_known_person(conn, cid)
+            known.append({'name': name, 'candidate_id': cid, 'also_on': len({s['mandate_id'] for s in same})})
         ids.append(cid)
         added += 1
 
     conn.commit(); conn.close()
-    return jsonify({'ok': True, 'added': added, 'ids': ids})
+    return jsonify({'ok': True, 'added': added, 'ids': ids, 'skipped': skipped, 'already_known': known})
 
 
 # ── CALL RECORDING ANALYSIS ──────────────────────────────────────────────────

@@ -12,6 +12,12 @@ This module mounts the same connector inside the ATS's Flask app:
     Connector URL for Claude / Duet:   https://<ats-host>/connector/mcp
     Health check (public):             https://<ats-host>/connector/health
 
+Who Claude acts as (Dec 2026): each person signs in on the connector page with
+their own ATS username and password. Their token carries their user id, so every
+tool call runs as them: a sourcer only reaches their positions and the profiles
+Claude adds carry their name. A password change or a closed account ends it at
+once. Signing in with MCP_SECRET still gives the service account (admin use).
+
 The tools, their safety switches and the OAuth sign-in all come from
 mcp_server.py, so there is one copy of the logic. What changes is how a tool
 reaches the ATS: through the Flask test client, in this same process, signed in
@@ -19,7 +25,7 @@ as the service account. Every request still goes through the real routes, so
 the same login checks, company isolation and owner scoping apply as before.
 
 Environment (set on the ATS service in Render):
-    MCP_SECRET     long random string: the secret typed once on the sign-in page.
+    MCP_SECRET     long random string: signs the tokens; also the admin sign-in.
                    Not set = the connector is not mounted at all.
     ATS_USERNAME   the service-account username in this ATS
     ATS_PASSWORD   that account's password
@@ -31,7 +37,7 @@ import json
 import os
 import threading
 
-from flask import Blueprint, Response, jsonify, redirect, request
+from flask import Blueprint, Response, current_app, g, jsonify, redirect, request
 
 import mcp_server
 
@@ -92,6 +98,64 @@ class InProcessATS(object):
         return self._request("PUT", path, payload=payload)
 
 
+class UserATS(InProcessATS):
+    """The same calls, signed in as one person for the length of one request."""
+
+    def __init__(self, app, uid, sv):
+        super().__init__(app, "", "")
+        self._uid, self._sv = uid, sv
+
+    def _login(self):
+        c = self._app.test_client()
+        with c.session_transaction(base_url="https://localhost") as s:
+            s["user_id"], s["sv"] = self._uid, self._sv
+        self._client = c
+
+
+class _Router(object):
+    """What the tools call. Picks the signed-in person, else the service account."""
+
+    def __init__(self, service):
+        self._service = service
+
+    def _ats(self):
+        return g.get("_connector_user") or self._service
+
+    def get(self, *a, **k):
+        return self._ats().get(*a, **k)
+
+    def post(self, *a, **k):
+        return self._ats().post(*a, **k)
+
+    def put(self, *a, **k):
+        return self._ats().put(*a, **k)
+
+
+def _user_row(uid=0, username=""):
+    from modules.shared import get_db
+    conn = get_db()
+    try:
+        return conn.execute("SELECT id, COALESCE(status,'approved') AS status, COALESCE(session_version,0) AS sv FROM users "
+                            "WHERE " + ("id=?" if uid else "username=?"), (uid or username,)).fetchone()
+    finally:
+        conn.close()
+
+
+def _signin(username, password):
+    """Check a person's login through the real login route, with the visitor's own
+    address, so its lock-out after failed tries counts here too."""
+    app = current_app._get_current_object()
+    headers = {k: v for k, v in request.headers.items()
+               if k.lower() in ("x-forwarded-for", (os.environ.get("CLIENT_IP_HEADER") or "").strip().lower())}
+    r = app.test_client().post("/api/auth/login", base_url="https://localhost", headers=headers,
+                               environ_overrides={"REMOTE_ADDR": request.remote_addr or ""},
+                               json={"username": username, "password": password})
+    if r.status_code != 200:
+        return None, str((r.get_json(silent=True) or {}).get("error") or "Could not sign in.")
+    u = _user_row(username=username)
+    return {"u": int(u["id"]), "v": int(u["sv"])}, ""
+
+
 bp = Blueprint("mcp_connector", __name__)
 
 
@@ -129,7 +193,7 @@ def connector_register():
 @bp.route(PREFIX + "/authorize", methods=["GET", "POST"])
 def connector_authorize():
     source = request.args if request.method == "GET" else request.form
-    status, kind, content = mcp_server.authorize(request.method, source, PREFIX)
+    status, kind, content = mcp_server.authorize(request.method, source, PREFIX, signin=_signin)
     if kind == "redirect":
         return redirect(content, code=status)
     mime = "text/html; charset=utf-8" if kind == "html" else "text/plain; charset=utf-8"
@@ -144,7 +208,14 @@ def connector_token():
 
 @bp.route(PREFIX + "/mcp", methods=["POST"])
 def connector_mcp():
-    if not mcp_server.bearer_ok(request.headers.get("Authorization", "")):
+    who = mcp_server.bearer_claims(request.headers.get("Authorization", ""))
+    if who and who.get("u"):
+        u = _user_row(uid=int(who["u"]))
+        if u and u["status"] == "approved" and int(u["sv"]) == int(who.get("v") or 0):
+            g._connector_user = UserATS(current_app._get_current_object(), int(u["id"]), int(u["sv"]))
+        else:
+            who = None                         # closed account or new password: sign in again
+    if not who:
         resp = jsonify({"error": "unauthorized"})
         resp.status_code = 401
         resp.headers.update(mcp_server.unauthorized_header(_base(), PREFIX))
@@ -168,7 +239,7 @@ def register(app):
         return False
     if not (mcp_server.ATS_USERNAME and mcp_server.ATS_PASSWORD):
         print("[connector] ATS_USERNAME / ATS_PASSWORD not set - connector tools will fail until they are.")
-    mcp_server.ats = InProcessATS(app, mcp_server.ATS_USERNAME, mcp_server.ATS_PASSWORD)
+    mcp_server.ats = _Router(InProcessATS(app, mcp_server.ATS_USERNAME, mcp_server.ATS_PASSWORD))
     app.register_blueprint(bp)
     print(f"[connector] Claude connector mounted at {PREFIX}/mcp (v{mcp_server.SERVER_INFO['version']})")
     return True

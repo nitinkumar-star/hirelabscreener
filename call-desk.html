@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Call Desk · HireLab</title>
+<style>
+:root{--ink:#1F2328;--muted:#5F636A;--line:#E3E1DA;--paper:#F7F6F2;--green:#0F6E56;--navy:#0E2A47;--red:#B3261E;--redbg:#FDF1F0;--greenbg:#E6F4EE}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;font:15px/1.5 -apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--ink);background:var(--paper)}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.top{display:flex;align-items:center;gap:12px;padding:12px 16px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.top h1{font-size:17px;margin:0}
+.tabs{display:flex;gap:4px;margin-left:auto}
+.tabs button{border:0;background:none;border-radius:8px;padding:8px 12px;font-weight:600;color:var(--muted)}
+.tabs button[aria-selected=true]{background:var(--greenbg);color:var(--green)}
+.wrap{max-width:1080px;margin:0 auto;padding:16px 16px 70px}
+.line{color:var(--muted);margin:0 0 14px}
+.line b{color:var(--ink)}
+.line b.bad{color:var(--red)}
+h2{font-size:14px;margin:20px 0 8px}
+h2.bad{color:var(--red)}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:10px;max-width:680px}
+.card.late{border-color:#E9B8B4}
+.row{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+.nm{font-weight:700;font-size:16px}
+.nm a{color:inherit;text-decoration:none}
+.nm a:hover{text-decoration:underline}
+.m{color:var(--muted);font-size:13px}
+.due{font-size:13px;font-weight:600;white-space:nowrap;text-align:right}
+.late .due{color:var(--red)}
+.facts{font-size:13px;margin:8px 0}
+.note{font-size:13px;background:var(--paper);border-radius:8px;padding:8px 10px;margin:8px 0}
+.note div+div{margin-top:4px}
+.acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:#fff;border-radius:9px;padding:9px 14px;font-weight:600;text-decoration:none;color:var(--ink);display:inline-block}
+.btn.p{background:var(--green);border-color:var(--green);color:#fff}
+.btn:disabled{opacity:.55;cursor:default}
+.res{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.outs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.outs label{border:1px solid var(--line);border-radius:9px;padding:9px 8px;text-align:center;font-weight:600;font-size:13.5px;cursor:pointer}
+.outs input{position:absolute;opacity:0;pointer-events:none}
+.outs label:has(input:checked){border-color:var(--green);background:var(--greenbg);color:var(--green)}
+.outs label:has(input:focus-visible){outline:2px solid var(--green);outline-offset:2px}
+.f{display:block;margin-top:10px;font-size:13px;font-weight:600}
+.f input,.f textarea,.f select,.inp{width:100%;padding:9px 10px;border:1px solid #CFCCC3;border-radius:9px;margin-top:4px;font-weight:400;font-size:15px;background:#fff}
+.msg{color:var(--red);font-size:13px;margin-top:8px}
+.empty{background:#fff;border:1px solid var(--line);border-radius:12px;padding:28px 18px;color:var(--muted);max-width:680px}
+.empty b{display:block;color:var(--ink);margin-bottom:4px}
+.scroll{overflow-x:auto;background:#fff;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+th{font-size:12.5px;color:var(--muted);font-weight:600;white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+td .bad{color:var(--red);font-weight:700}
+.filters{display:flex;gap:10px;margin:0 0 10px;flex-wrap:wrap}
+.filters select{padding:8px 10px;border:1px solid #CFCCC3;border-radius:9px;background:#fff}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;display:none;z-index:20;max-width:90vw}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;max-width:680px}
+@media(max-width:600px){.outs{grid-template-columns:1fr 1fr}.top{flex-wrap:wrap}.tabs{margin-left:0;width:100%;overflow-x:auto}.acts .btn{flex:1;text-align:center}}
+</style>
+</head>
+<body>
+<header class="top"><h1>Call Desk</h1>
+  <div class="tabs" role="tablist" id="tabs" hidden>
+    <button role="tab" data-tab="mine" aria-selected="true">My calls</button>
+    <button role="tab" data-tab="team" aria-selected="false">Team</button>
+    <button role="tab" data-tab="hand" aria-selected="false">Hand over</button>
+    <button role="tab" data-tab="set" aria-selected="false" id="tab-set" hidden>Deadlines</button>
+  </div>
+</header>
+<main class="wrap" id="main"><div class="empty">Loading…</div></main>
+<div class="toast" id="toast" role="status"></div>
+<script>
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var esc = function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
+  var st = {tab: 'mine', mine: null, team: null, open: 0, fc: '', fp: ''}, toastT;
+  function toast(t){ var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(function(){ e.style.display = 'none'; }, 3500); }
+  async function api(method, path, body){
+    try {
+      var r = await fetch('/api' + path, {method: method, credentials: 'same-origin',
+        headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
+      if (r.status === 401) { (window.top || window).location.href = '/'; return {ok: false}; }
+      var j = await r.json(); if (!r.ok) j.ok = false; return j;
+    } catch(e){ return {ok: false, error: 'Could not reach the server. Check the internet and try again.'}; }
+  }
+  function tel(p){ p = String(p || '').replace(/[^0-9+]/g, ''); return p.length === 10 ? '+91' + p : p; }
+  function wa(p){ p = String(p || '').replace(/[^0-9]/g, ''); return p.length === 10 ? '91' + p : p; }
+  function local(iso){ return String(iso).slice(0, 16); }
+
+  function facts(c){
+    var f = [];
+    if (c.experience) f.push(c.experience + ' yrs');
+    if (c.ctc) f.push('CTC ' + c.ctc + ' L');
+    if (c.expected) f.push('expects ' + c.expected + ' L');
+    if (c.notice) f.push(c.notice + ' days notice');
+    if (c.location) f.push(c.location);
+    return f.join(' · ');
+  }
+  function card(t){
+    var c = t.candidate, p = t.position, why = {first: 'New profile', interested: 'Said interested', scheduled: 'Time fixed'}[t.kind] || '';
+    return '<article class="card' + (t.late ? ' late' : '') + '" data-id="' + t.id + '">'
+      + '<div class="row"><div><div class="nm"><a href="/?cand=' + c.id + '" target="_blank" rel="noopener">' + esc(c.name) + '</a></div>'
+      + '<div class="m">' + esc([c.designation, c.company].filter(Boolean).join(', ')) + '</div></div>'
+      + '<div class="due">' + (t.late ? 'Late · ' : '') + esc(t.due) + '<div class="m" style="font-weight:400">' + why + (t.tries ? ' · call ' + (t.tries + 1) : '') + '</div></div></div>'
+      + '<div class="facts"><b>' + esc(p.role) + '</b> · ' + esc(p.client) + (p.location ? ' · ' + esc(p.location) : '') + (facts(c) ? '<br><span class="m">' + esc(facts(c)) + '</span>' : '')
+      + (t.sourcer ? '<br><span class="m">Sourced by ' + esc(t.sourcer) + '</span>' : '') + '</div>'
+      + ((t.note || t.past.length) ? '<div class="note">' + (t.note ? '<div>' + esc(t.note) + '</div>' : '') + t.past.map(function(h){
+          return '<div><b>' + esc(h.label) + '</b>' + (h.note && h.note !== t.note ? ': ' + esc(h.note) : '') + ' <span class="m">' + esc(h.at) + (h.by ? ', ' + esc(h.by) : '') + '</span></div>'; }).join('') + '</div>' : '')
+      + '<div class="acts">' + (c.phone ? '<a class="btn p" href="tel:' + esc(tel(c.phone)) + '">Call ' + esc(c.phone) + '</a><a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + esc(wa(c.phone)) + '">WhatsApp</a>'
+          : '<span class="m" style="align-self:center">No phone number on this profile</span>')
+      + '<button class="btn" data-act="res">' + (st.open === t.id ? 'Close' : 'Fill result') + '</button></div>'
+      + (st.open === t.id ? resForm(t) : '') + '</article>';
+  }
+  function resForm(t){
+    var outs = (st.mine || st.team).outcomes;
+    return '<form class="res" data-id="' + t.id + '"><div class="outs">' + outs.map(function(o){
+        return '<label><input type="radio" name="o" value="' + o.key + '">' + esc(o.label) + '</label>'; }).join('') + '</div>'
+      + '<label class="f" data-when hidden>Call again at<input type="datetime-local" name="due" min="' + esc(local((st.mine || st.team).now)) + '"></label>'
+      + '<label class="f"><span data-nl>Note</span><textarea name="note" rows="2" maxlength="1000"></textarea></label>'
+      + '<div class="msg" role="alert" hidden></div><div class="acts"><button class="btn p">Save result</button></div></form>';
+  }
+  function plural(n, w){ return n + ' ' + w + (n === 1 ? '' : 's'); }
+
+  function drawMine(){
+    var d = st.mine, day = d.now.slice(0, 10), late = [], today = [], later = [];
+    d.calls.forEach(function(t){ (t.due_at <= d.now ? late : t.due_at.slice(0, 10) === day ? today : later).push(t); });
+    var h = '<p class="line"><b' + (late.length ? ' class="bad"' : '') + '>' + late.length + ' due now</b>, ' + today.length + ' more today, ' + d.done_today + ' done today</p>';
+    if (!d.calls.length) h += '<div class="empty"><b>No calls waiting</b>A call appears here when a profile is added to a position where you are the caller.</div>';
+    [['Due now', late, 1], ['Later today', today], ['Coming up', later]].forEach(function(g){
+      if (g[1].length) h += '<h2' + (g[2] ? ' class="bad"' : '') + '>' + g[0] + '</h2>' + g[1].map(card).join('');
+    });
+    $('main').innerHTML = h;
+  }
+  function drawTeam(){
+    var d = st.team, late = d.calls.filter(function(t){ return t.late; }).length;
+    var h = '<p class="line"><b' + (late ? ' class="bad"' : '') + '>' + plural(late, 'late call') + '</b>, ' + d.calls.length + ' open in all</p>';
+    if (d.people.length) h += '<div class="scroll"><table><thead><tr><th>Caller</th><th class="n">Open</th><th class="n">Late</th><th class="n">Done today</th><th class="n">Done late</th><th class="n">Interested today</th></tr></thead><tbody>'
+      + d.people.map(function(p){ return '<tr><td>' + esc(p.name) + '</td><td class="n">' + p.open + '</td><td class="n">' + (p.late ? '<span class="bad">' + p.late + '</span>' : 0) + '</td><td class="n">' + p.done + '</td><td class="n">' + p.done_late + '</td><td class="n">' + p.interested + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    if (d.no_caller.length) h += '<h2>Positions without a caller</h2><div class="scroll"><table><tbody>' + d.no_caller.map(function(m){
+      return '<tr><td><b>' + esc(m.role) + '</b><div class="m">' + esc(m.client) + '</div></td><td style="width:240px"><select class="inp" aria-label="Caller for ' + esc(m.role) + '" data-nc="' + m.id + '"><option value="">Pick a caller</option>' + opts(d.team) + '</select></td></tr>'; }).join('') + '</tbody></table></div>';
+    var list = d.calls.filter(function(t){ return (!st.fc || String(t.caller_id) === st.fc) && (!st.fp || String(t.position.id) === st.fp); });
+    var pos = {}; d.calls.forEach(function(t){ pos[t.position.id] = t.position.role + ' · ' + t.position.client; });
+    h += '<h2>Open calls</h2>';
+    if (!d.calls.length) h += '<div class="empty"><b>No open calls</b>Pick a caller for a position. Each profile added after that gets a call with a deadline.</div>';
+    else h += '<div class="filters"><select id="fc" aria-label="Caller"><option value="">All callers</option>' + d.people.filter(function(p){ return p.open; }).map(function(p){ return '<option value="' + p.id + '"' + (st.fc === String(p.id) ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select>'
+      + '<select id="fp" aria-label="Position"><option value="">All positions</option>' + Object.keys(pos).map(function(k){ return '<option value="' + k + '"' + (st.fp === k ? ' selected' : '') + '>' + esc(pos[k]) + '</option>'; }).join('') + '</select></div>'
+      + '<div class="scroll"><table><thead><tr><th>Candidate</th><th>Position</th><th>Caller</th><th>Due</th><th>Last result</th></tr></thead><tbody>' + list.map(function(t){
+        var l = t.past[0];
+        return '<tr><td><a href="/?cand=' + t.candidate.id + '" target="_blank" rel="noopener" style="color:inherit;font-weight:600">' + esc(t.candidate.name) + '</a><div class="m">' + esc(t.candidate.stage) + '</div></td><td>' + esc(t.position.role) + '<div class="m">' + esc(t.position.client) + '</div></td><td>' + (esc(t.caller) || '<span class="bad">No caller</span>') + '</td><td>' + (t.late ? '<span class="bad">' + esc(t.due) + '</span>' : esc(t.due)) + '</td><td>' + (l ? esc(l.label) + (l.note ? '<div class="m">' + esc(l.note) + '</div>' : '') : '<span class="m">Not called yet</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    $('main').innerHTML = h;
+  }
+  function opts(team, skip){ return team.filter(function(u){ return u.id !== skip; }).map(function(u){ return '<option value="' + u.id + '">' + esc(u.name) + '</option>'; }).join(''); }
+
+  async function drawHand(from){
+    if (!st.team) st.team = await api('GET', '/call-desk/team');
+    if (!st.team.ok) return fail(st.team);
+    var h = '<p class="line" style="max-width:680px">Move a caller’s positions to someone else. Open calls, notes and past results go along. The old caller can no longer open these positions, unless they also own or source them.</p>'
+      + '<div style="max-width:680px"><label class="f">Caller who is handing over<select id="h-from"><option value="">Choose</option>' + opts(st.team.team) + '</select></label></div><div id="h-list"></div>';
+    $('main').innerHTML = h;
+    if (from) { $('h-from').value = from; handList(from); }
+  }
+  async function handList(from){
+    var box = $('h-list'); box.innerHTML = '<p class="line">Loading…</p>';
+    var r = await api('GET', '/call-desk/handover?from_user=' + from);
+    if (!r.ok) { box.innerHTML = '<p class="msg">' + esc(r.error) + '</p>'; return; }
+    if (!r.positions.length) { box.innerHTML = '<div class="empty" style="margin-top:14px"><b>Nothing to hand over</b>This person is not a caller on any position you manage.</div>'; return; }
+    var o = '<option value="">Leave as is</option>' + opts(st.team.team, +from);
+    box.innerHTML = '<div style="max-width:680px"><label class="f">Give everything to<select id="h-all"><option value="">Choose for each position below</option>' + opts(st.team.team, +from) + '</select></label></div>'
+      + '<div class="scroll" style="margin-top:14px;max-width:680px"><table><thead><tr><th>Position</th><th class="n">Open calls</th><th>New caller</th></tr></thead><tbody>' + r.positions.map(function(m){
+        return '<tr><td><b>' + esc(m.role) + '</b><div class="m">' + esc(m.client) + '</div></td><td class="n">' + m.open + (m.late ? '<div class="bad">' + m.late + ' due</div>' : '') + '</td><td><select class="inp" data-hm="' + m.id + '" aria-label="New caller for ' + esc(m.role) + '">' + o + '</select></td></tr>'; }).join('') + '</tbody></table></div>'
+      + '<div class="msg" id="h-msg" role="alert" hidden></div><div class="acts"><button class="btn p" id="h-go">Hand over</button></div>';
+  }
+  async function doHand(btn){
+    var from = +$('h-from').value, moves = [].slice.call(document.querySelectorAll('[data-hm]')).filter(function(s){ return s.value; })
+      .map(function(s){ return {mandate_id: +s.getAttribute('data-hm'), to_user: +s.value}; }), msg = $('h-msg');
+    if (!moves.length) { msg.textContent = 'Choose a new caller for at least one position.'; msg.hidden = false; return; }
+    btn.disabled = true;
+    var r = await api('POST', '/call-desk/handover', {from_user: from, moves: moves});
+    btn.disabled = false;
+    if (!r.ok) { msg.textContent = r.error || 'Could not hand over.'; msg.hidden = false; return; }
+    toast(plural(r.positions, 'position') + ' and ' + plural(r.calls, 'open call') + ' handed over');
+    st.team = null; drawHand(from);
+  }
+
+  async function drawSet(){
+    var r = await api('GET', '/call-desk/settings'); if (!r.ok) return fail(r);
+    var s = r.settings, F = [['sla_hours', 'Hours to make a new call'], ['retry_hours', 'Hours before trying again after no answer'], ['max_tries', 'Tries before the owner is told'],
+      ['grace_min', 'Minutes until a call counts as late'], ['escalate_min', 'Minutes until the owner and admins are told'], ['day_start', 'Working day starts (hour, 24h)'], ['day_end', 'Working day ends (hour, 24h)']];
+    $('main').innerHTML = '<p class="line" style="max-width:680px">Hours are working hours: a profile added in the evening is due the next morning.</p><form id="set"><div class="grid">' + F.map(function(f){
+      return '<label class="f">' + f[1] + '<input type="number" name="' + f[0] + '" min="' + r.limits[f[0]][0] + '" max="' + r.limits[f[0]][1] + '" value="' + s[f[0]] + '" required></label>'; }).join('')
+      + '</div><label style="display:block;margin-top:14px"><input type="checkbox" name="sunday_off"' + (s.sunday_off ? ' checked' : '') + '> Sunday is off</label><div class="msg" role="alert" hidden></div><div class="acts"><button class="btn p">Save deadlines</button></div></form>';
+  }
+  function fail(r){ $('main').innerHTML = '<div class="empty"><b>Could not load</b>' + esc((r && r.error) || 'Try again in a moment.') + '</div>'; }
+
+  async function load(){
+    var tab = st.tab;
+    if (tab === 'mine') {
+      var r = await api('GET', '/call-desk/mine'); if (st.tab !== tab) return; if (!r.ok) return fail(r);
+      st.mine = r; $('tabs').hidden = !r.can_lead; $('tab-set').hidden = !r.is_admin; drawMine();
+    } else if (tab === 'team') {
+      var t = await api('GET', '/call-desk/team'); if (st.tab !== tab) return; if (!t.ok) return fail(t);
+      st.team = t; drawTeam();
+    } else if (tab === 'hand') { st.team = null; drawHand(); }
+    else drawSet();
+  }
+  $('tabs').addEventListener('click', function(e){
+    var b = e.target.closest('[data-tab]'); if (!b) return;
+    st.tab = b.getAttribute('data-tab'); st.open = 0;
+    this.querySelectorAll('[data-tab]').forEach(function(x){ x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
+    $('main').innerHTML = '<div class="empty">Loading…</div>'; load();
+  });
+  $('main').addEventListener('click', function(e){
+    var b = e.target.closest('[data-act=res]');
+    if (b) { var id = +b.closest('.card').getAttribute('data-id'); st.open = st.open === id ? 0 : id; drawMine();
+      var f = document.querySelector('.res'); if (f) f.scrollIntoView({block: 'nearest'}); return; }
+    if (e.target.id === 'h-go') doHand(e.target);
+  });
+  $('main').addEventListener('change', async function(e){
+    var t = e.target;
+    if (t.name === 'o') {
+      var o = st.mine.outcomes.filter(function(x){ return x.key === t.value; })[0], f = t.form;
+      f.querySelector('[data-when]').hidden = !(o.needs_time || o.key === 'no_answer');
+      f.querySelector('[data-when]').firstChild.nodeValue = o.needs_time ? 'Call again at' : 'Try again at (optional)';
+      f.querySelector('[data-nl]').textContent = o.note_required ? 'Reason' : 'Note';
+    } else if (t.id === 'fc' || t.id === 'fp') { st[t.id] = t.value; drawTeam(); }
+    else if (t.id === 'h-from') { if (t.value) handList(t.value); else $('h-list').innerHTML = ''; }
+    else if (t.id === 'h-all') document.querySelectorAll('[data-hm]').forEach(function(s){ s.value = t.value; });
+    else if (t.hasAttribute('data-nc') && t.value) {
+      t.disabled = true;
+      var r = await api('PUT', '/mandates/' + t.getAttribute('data-nc') + '/call-team/caller', {caller_id: +t.value});
+      if (r.ok) toast('Caller saved. New profiles on this position go to ' + r.default_caller_name + '.'); else toast(r.error || 'Could not save.');
+      load();
+    }
+  });
+  $('main').addEventListener('submit', async function(e){
+    e.preventDefault();
+    var f = e.target, msg = f.querySelector('.msg'), btn = f.querySelector('button.p'), body, r;
+    if (f.id === 'set') {
+      body = {sunday_off: f.sunday_off.checked}; f.querySelectorAll('input[type=number]').forEach(function(i){ body[i.name] = +i.value; });
+      btn.disabled = true; r = await api('PUT', '/call-desk/settings', body); btn.disabled = false;
+      if (r.ok) { msg.hidden = true; toast('Deadlines saved'); } else { msg.textContent = r.error; msg.hidden = false; }
+      return;
+    }
+    var o = f.querySelector('input[name=o]:checked');
+    if (!o) { msg.textContent = 'Choose what happened on the call.'; msg.hidden = false; return; }
+    body = {outcome: o.value, note: f.note.value};
+    if ((o.value === 'call_back' || o.value === 'no_answer') && f.due.value) body.due_at = f.due.value;
+    btn.disabled = true; r = await api('POST', '/call-desk/tasks/' + f.getAttribute('data-id') + '/outcome', body); btn.disabled = false;
+    if (!r.ok) { msg.textContent = r.error || 'Could not save.'; msg.hidden = false; return; }
+    st.open = 0; toast(r.next_due ? 'Saved. Next call: ' + r.next_due : 'Saved'); load();
+  });
+  load();
+  setInterval(function(){ if (document.visibilityState === 'visible' && !st.open && st.tab === 'mine') load(); }, 90000);
+})();
+</script>
+</body>
+</html>
