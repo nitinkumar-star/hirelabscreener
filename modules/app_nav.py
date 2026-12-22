@@ -26,7 +26,7 @@ from flask import Blueprint, Response, request
 
 bp = Blueprint('app_nav', __name__)
 
-NAV_PAGES = re.compile(r'^/(jobmail|talent-map|talent-pool|newsletter|hotlist|my-calls|call-desk|reengage|backup|schedule|orgmap|admin/storage|finance|team-activity|learning|team-chat)/?$')
+NAV_PAGES = re.compile(r'^/(jobmail|talent-map|talent-pool|newsletter|hotlist|my-calls|call-desk|wa-inbox|reengage|backup|schedule|orgmap|admin/storage|finance|team-activity|learning|team-chat)/?$')
 _TAG = b'<script src="/app-nav.js" defer></script>'
 _DOCK = b'<script src="/chat-dock.js" defer></script>'   # Team Chat windows (modules/team_chat.py)
 

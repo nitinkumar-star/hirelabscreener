@@ -206,7 +206,7 @@ def _record_action(resp):
 
 
 # ── heartbeat script on every app page ───────────────────────────────────
-APP_PAGES = re.compile(r'^/(|index\.html|v2|jobmail|talent-pool|newsletter|hotlist|my-calls|call-desk|reengage|backup|schedule|'
+APP_PAGES = re.compile(r'^/(|index\.html|v2|jobmail|talent-pool|newsletter|hotlist|my-calls|call-desk|wa-inbox|reengage|backup|schedule|'
                        r'orgmap|admin/storage|finance|team-activity)/?$')
 _TAG = b'<script src="/team-ping.js" defer></script>'
 

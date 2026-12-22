@@ -346,6 +346,7 @@ def contacted(conn, cid, mid):
     try:
         return bool(conn.execute("SELECT 1 FROM wa_messages w JOIN wa_conversations v ON v.id=w.conversation_id "
                                  "WHERE v.candidate_id=? AND COALESCE(v.mandate_id,0) IN (0,?) AND w.direction='outbound' "
+                                 "AND COALESCE(w.status,'')!='failed' "
                                  "LIMIT 1", (cid, mid)).fetchone())
     except Exception:
         return False
@@ -760,7 +761,9 @@ def candidate_calls(cid):
                        'at': _nice(v['created_at'])} for v in moves],
             'team': list(_team(conn, co).values()),
             'can': {'set_caller': can['manage'] or (can['set_caller'] and not met),
-                    'schedule': can['manage'] or can['sourcer'] or _uid() == caller},
+                    'schedule': can['manage'] or can['sourcer'] or _uid() == caller,
+                    'whatsapp': bool((can['manage'] or _uid() == caller) and conn.execute(
+                        'SELECT 1 FROM wa_numbers WHERE company_id=? AND active=1 LIMIT 1', (co,)).fetchone())},
         })
     finally:
         conn.close()

@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WhatsApp · HireLab</title>
+<style>
+:root{--ink:#1F2328;--muted:#5F636A;--line:#E3E1DA;--paper:#F7F6F2;--green:#0F6E56;--navy:#0E2A47;--red:#B3261E;--greenbg:#E6F4EE}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;font:15px/1.5 -apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--ink);background:var(--paper);display:flex;flex-direction:column}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.top{display:flex;align-items:center;gap:12px;padding:12px 16px;background:#fff;border-bottom:1px solid var(--line);flex:none}
+.top h1{font-size:17px;margin:0}
+.tabs{display:flex;gap:4px;margin-left:auto}
+.tabs button{border:0;background:none;border-radius:8px;padding:8px 12px;font-weight:600;color:var(--muted)}
+.tabs button[aria-selected=true]{background:var(--greenbg);color:var(--green)}
+.m{color:var(--muted);font-size:13px}
+.btn{border:1px solid var(--line);background:#fff;border-radius:9px;padding:9px 14px;font-weight:600}
+.btn.p{background:var(--green);border-color:var(--green);color:#fff}
+.btn:disabled{opacity:.55;cursor:default}
+.inp{width:100%;padding:9px 10px;border:1px solid #CFCCC3;border-radius:9px;background:#fff;font-size:15px}
+.bad{color:var(--red)}
+#inbox{flex:1;min-height:0;display:grid;grid-template-columns:330px 1fr}
+#left{border-right:1px solid var(--line);background:#fff;display:flex;flex-direction:column;min-height:0}
+.find{padding:10px 12px;border-bottom:1px solid var(--line)}
+.find label{display:block;font-size:13px;margin-top:8px}
+#list{overflow:auto;flex:1}
+.it{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:11px 14px}
+.it:hover{background:var(--paper)}
+.it[aria-current=true]{background:var(--greenbg)}
+.it .r{display:flex;justify-content:space-between;gap:8px}
+.it .n{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.it .l{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.it.u .n,.it.u .l{font-weight:700;color:var(--ink)}
+.dot{background:var(--green);color:#fff;border-radius:9px;font-size:11.5px;font-weight:700;padding:1px 7px}
+#right{display:flex;flex-direction:column;min-height:0;min-width:0}
+.hd{display:flex;gap:10px;align-items:center;padding:10px 16px;background:#fff;border-bottom:1px solid var(--line)}
+.hd .n{font-weight:700}
+.hd .n a{color:inherit}
+#msgs{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:8px}
+.b{max-width:min(560px,82%);background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere;align-self:flex-start}
+.b.o{align-self:flex-end;background:#DFF3E8;border-color:#C6E5D5}
+.b .s{font-size:12px;color:var(--muted);margin-top:3px;white-space:normal}
+.day{align-self:center;font-size:12.5px;color:var(--muted);padding:4px 0}
+.box{background:#fff;border-top:1px solid var(--line);padding:12px 16px}
+.box textarea{resize:vertical;min-height:46px}
+.box .r{display:flex;gap:10px;align-items:flex-end}
+.pre{background:var(--paper);border-radius:9px;padding:10px 12px;white-space:pre-wrap;margin:6px 0 10px;font-size:14px;max-height:180px;overflow:auto}
+.empty{padding:36px 20px;color:var(--muted)}
+.empty b{display:block;color:var(--ink);margin-bottom:4px}
+#setup{flex:1;overflow:auto;padding:16px}
+#setup .w{max-width:760px;margin:0 auto}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.card h2{font-size:16px;margin:0 0 4px}
+.card p{margin:4px 0 12px;color:var(--muted);font-size:14px}
+.f{display:block;font-size:13px;font-weight:600;margin-top:10px}
+.f .inp{margin-top:4px;font-weight:400}
+.ck{list-style:none;padding:0;margin:0}
+.ck li{padding:5px 0;font-size:14px}
+.num{border-top:1px solid var(--line);padding:12px 0;display:grid;grid-template-columns:1fr 220px;gap:10px;align-items:center}
+.tp{border-top:1px solid var(--line);padding:12px 0}
+.tp textarea{min-height:150px}
+.st{font-size:13px;font-weight:600}
+code{background:var(--paper);padding:2px 6px;border-radius:5px;font-size:13px;overflow-wrap:anywhere}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;display:none;z-index:20;max-width:90vw}
+.back{display:none}
+/* room for the team-chat button that floats over this corner in the app */
+@media(min-width:761px){.box{padding-bottom:68px}}
+@media(max-width:760px){#inbox{grid-template-columns:1fr}#right{display:none}#inbox.open #left{display:none}#inbox.open #right{display:flex}.back{display:inline-block}.num{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="top"><h1>WhatsApp</h1>
+  <div class="tabs" role="tablist" id="tabs" hidden>
+    <button role="tab" data-tab="inbox" aria-selected="true">Chats</button>
+    <button role="tab" data-tab="setup" aria-selected="false">Setup</button>
+  </div>
+</header>
+<main id="inbox">
+  <section id="left" aria-label="Chats"><div class="find"><input class="inp" id="q" type="search" placeholder="Name, phone or position" aria-label="Search chats">
+    <label><input type="checkbox" id="un"> Only unread</label></div><div id="list"><div class="empty">Loading…</div></div></section>
+  <section id="right" aria-label="Chat"><div class="empty"><b>Pick a chat</b>Messages with the candidate appear here.</div></section>
+</main>
+<main id="setup" hidden></main>
+<div class="toast" id="toast" role="status"></div>
+<script>
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var esc = function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
+  var st = {tab: 'inbox', key: null, chat: null, sig: '', admin: false, setup: null}, toastT, qT;
+  function toast(t){ var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(function(){ e.style.display = 'none'; }, 4500); }
+  async function api(method, path, body){
+    try {
+      var r = await fetch('/api/wa-desk' + path, {method: method, credentials: 'same-origin', headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
+      if (r.status === 401) { (window.top || window).location.href = '/'; return {ok: false}; }
+      var j = await r.json(); if (!r.ok) j.ok = false; return j;
+    } catch(e){ return {ok: false, error: 'Could not reach the server. Check the internet and try again.'}; }
+  }
+  var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  function day(s){ return (+s.slice(8, 10)) + ' ' + MON[+s.slice(5, 7) - 1]; }
+  function time(s){ var h = +s.slice(11, 13); return ((h % 12) || 12) + ':' + s.slice(14, 16) + (h < 12 ? ' AM' : ' PM'); }
+  function when(s, now){ return !s ? '' : s.slice(0, 10) === now.slice(0, 10) ? time(s) : day(s); }
+  var STAT = {sending: 'Sending', unsure: 'Not confirmed', sent: 'Sent', delivered: 'Delivered', read: 'Read', failed: 'Not delivered'};
+  function same(c){ return st.key && (st.key.chat_id === c.id || (st.key.candidate_id && st.key.candidate_id === c.candidate_id)); }
+
+  async function loadList(){
+    var r = await api('GET', '/chats?q=' + encodeURIComponent($('q').value.trim()) + ($('un').checked ? '&unread=1' : ''));
+    if (!r.ok) { $('list').innerHTML = '<div class="empty bad">' + esc(r.error || 'Could not load.') + '</div>'; return; }
+    st.admin = r.is_admin; $('tabs').hidden = !r.is_admin;
+    if (!r.chats.length) { $('list').innerHTML = '<div class="empty">' + ($('q').value || $('un').checked ? 'No chats match.' : r.connected ? '<b>No chats yet</b>Open a candidate and press “WhatsApp chat” to send the first message.' : '<b>WhatsApp is not connected yet</b>' + (r.is_admin ? 'Open Setup to connect it.' : 'An admin connects it under Setup.')) + '</div>'; return; }
+    $('list').innerHTML = r.chats.map(function(c){
+      return '<button class="it' + (c.unread ? ' u' : '') + '" data-id="' + c.id + '" data-c="' + (c.candidate_id || '') + '"' + (same(c) ? ' aria-current="true"' : '') + '><span class="r"><span class="n">' + esc(c.name) + '</span><span class="m">' + esc(when(c.at, r.now)) + '</span></span>'
+        + '<span class="r"><span class="l">' + (c.last_status === 'failed' ? '<span class="bad">Not delivered: </span>' : c.last_out ? 'You: ' : '') + esc(c.last || 'No messages') + '</span>' + (c.unread ? '<span class="dot">' + c.unread + '</span>' : '') + '</span>'
+        + '<span class="l" style="display:block">' + esc(c.candidate_id ? c.role + (r.is_admin && c.caller ? ' · ' + c.caller : '') : 'Not on any profile') + '</span></button>'; }).join('');
+  }
+  function keyQ(k){ return k.chat_id ? 'chat_id=' + k.chat_id : 'candidate_id=' + k.candidate_id; }
+  async function openChat(key, quiet){
+    if (!quiet) { st.key = key; st.sig = ''; $('inbox').classList.add('open'); $('right').innerHTML = '<div class="empty">Loading…</div>'; }
+    var r = await api('GET', '/chat?' + keyQ(key));
+    if (st.key !== key) return;
+    if (!r.ok) { if (!quiet) $('right').innerHTML = '<div class="empty"><b>Could not open this chat</b>' + esc(r.error || '') + '<br><button class="btn back" data-a="back" style="margin-top:12px">Back</button></div>'; return; }
+    var sig = JSON.stringify([r.messages, r.state, r.caller, r.stage]);
+    if (sig !== st.sig) { st.sig = sig; st.chat = r; drawChat(r); }
+    if (r.chat_id) api('POST', '/seen', {chat_id: r.chat_id}).then(function(x){ if (x.cleared) { var b = document.querySelector('.it[data-id="' + r.chat_id + '"]'); if (b) { b.classList.remove('u'); var d = b.querySelector('.dot'); if (d) d.remove(); } } });
+  }
+  function drawChat(r){
+    var s = r.state, old = $('txt') ? $('txt').value : '', had = !!$('txt') && document.activeElement === $('txt'), last = '';
+    var h = '<div class="hd"><button class="btn back" data-a="back" aria-label="Back to chats">Back</button><div style="flex:1;min-width:0"><div class="n">'
+      + (r.candidate_id ? '<a href="/?cand=' + r.candidate_id + '" target="_blank" rel="noopener">' + esc(r.name) + '</a>' : esc(r.name)) + ' <span class="m" style="font-weight:400">' + esc(r.phone) + '</span></div>'
+      + '<div class="m">' + (r.candidate_id ? esc([r.role, r.client, r.stage].filter(Boolean).join(' · ')) + (r.caller ? ' · Caller: ' + esc(r.caller) : '') : 'Not on any profile') + '</div></div>'
+      + (s.stopped ? (r.is_admin && s.stopped === 'staff' ? '<button class="btn" data-a="unstop">Allow messages</button>' : '') : '<button class="btn" data-a="stop">Stop messages</button>') + '</div>';
+    h += '<div id="msgs">' + (r.messages.length ? '' : '<div class="day">No messages yet</div>') + r.messages.map(function(x){
+      var d = x.at.slice(0, 10), top = d !== last ? '<div class="day">' + day(x.at) + '</div>' : ''; last = d;
+      return top + '<div class="b' + (x.out ? ' o' : '') + '">' + esc(x.text) + (x.media ? '<div style="margin-top:6px"><a href="/api/wa-desk/media?chat_id=' + r.chat_id + '&message_id=' + x.id + '">Download ' + esc(x.file || 'file') + '</a></div>' : '')
+        + '<div class="s">' + (x.out && x.sender ? esc(x.sender) + ' · ' : '') + time(x.at) + (x.out && STAT[x.status] ? ' · <span' + (x.status === 'failed' ? ' class="bad"' : '') + '>' + STAT[x.status] + '</span>' : '') + (x.error ? '<div class="' + (x.status === 'failed' ? 'bad' : '') + '">' + esc(x.error) + '</div>' : '') + '</div></div>'; }).join('') + '</div>';
+    h += '<form class="box" id="box">';
+    if (s.can_text) h += '<div class="r"><textarea class="inp" id="txt" rows="2" maxlength="4000" placeholder="Write a message" aria-label="Message"></textarea><button class="btn p">Send</button></div><div class="m" style="margin-top:6px">From ' + esc(s.from) + '. You can write freely until ' + esc(day(s.window_ends) + ', ' + time(s.window_ends)) + '.</div>';
+    else if (s.template) h += '<div class="m">' + ({intro: 'First message', new_caller: 'Their caller has changed, so introduce yourself', follow_up: 'More than 24 hours since their last message, so only this approved message can go'}[s.template]) + '. From ' + esc(s.from) + '.</div><div class="pre">' + esc(s.preview) + '</div><button class="btn p">Send this message</button>';
+    else h += '<div>' + esc(s.reason) + '</div>';
+    $('right').innerHTML = h + '<div class="bad" id="serr" role="alert" hidden style="margin-top:8px"></div></form>';
+    var m = $('msgs'); m.scrollTop = m.scrollHeight;
+    if ($('txt')) { $('txt').value = old; if (had) $('txt').focus(); }
+  }
+  async function send(){
+    var r = st.chat, s = r.state, body = r.chat_id ? {chat_id: r.chat_id} : {candidate_id: r.candidate_id}, e = $('serr'), b = $('box').querySelector('.btn.p');
+    if (!b || b.disabled) return;
+    if (s.can_text) { body.text = $('txt').value.trim(); if (!body.text) return; } else body.template = s.template;
+    b.disabled = true; e.hidden = true;
+    var x = await api('POST', '/send', body); b.disabled = false;
+    if (x.ok && $('txt')) $('txt').value = '';
+    if (x.warning) toast(x.warning);
+    if (!x.ok) { e.textContent = x.error || 'Could not send.'; e.hidden = false; if (!x.chat_id) return; toast(x.error); }
+    if (x.chat_id && !r.chat_id) st.key = {chat_id: x.chat_id};
+    st.sig = ''; await openChat(st.key, true); loadList();
+  }
+
+  // ── Setup ───────────────────────────────────────────────────────────────
+  var TS = {PENDING: 'With Meta for approval', APPROVED: 'Approved', REJECTED: 'Rejected', PAUSED: 'Paused by Meta', DISABLED: 'Disabled by Meta', IN_APPEAL: 'In appeal'};
+  function drawSetup(r){
+    st.setup = r;
+    var a = r.account, on = a && a.connected, w = r.webhook, li = function(ok, t){ return '<li>' + (ok ? '<b style="color:var(--green)">Done</b> ' : '<b class="bad">To do</b> ') + t + '</li>'; };
+    var h = '<div class="w"><div class="card"><h2>1. Replies reach the ATS</h2><p>In your Meta app, open WhatsApp > Configuration and set this webhook. Subscribe to the “messages” field.</p>'
+      + '<ul class="ck"><li>Callback URL: <code>' + esc(w.url) + '</code></li>' + li(w.verify_set, 'WA_VERIFY_TOKEN is set on the server (any long word you choose; type the same one in Meta)') + li(w.secret_set, 'META_APP_SECRET is set on the server (Meta app > Settings > Basic)')
+      + li(on && a.last_event, on && a.last_event ? 'Last event from WhatsApp: ' + esc(a.last_event) : 'First event from WhatsApp (send any message to your number)') + '</ul></div>';
+    h += '<div class="card"><h2>2. WhatsApp account</h2>' + (on ? '<p>Connected: ' + esc(a.name || a.waba_id) + ', since ' + esc(a.at) + '</p><button class="btn" data-a="refresh">Refresh from Meta</button> <button class="btn" data-a="off">Disconnect</button><details style="margin-top:12px"><summary style="cursor:pointer">Replace the access token</summary>' : '<p>Both are in your Meta app under WhatsApp > API Setup. The token is stored encrypted and never shown again.</p>')
+      + '<form id="acc"><label class="f">WhatsApp Business Account ID<input class="inp" name="waba_id" inputmode="numeric" autocomplete="off" value="' + esc(a ? a.waba_id : '') + '" required></label><label class="f">Access token<input class="inp" name="token" type="password" autocomplete="off" required></label><div class="bad" role="alert" hidden style="margin-top:8px"></div><button class="btn p" style="margin-top:12px">Connect</button></form>' + (on ? '</details>' : '') + '</div>';
+    if (on) {
+      h += '<div class="card"><h2>3. A number for each caller</h2><p>Messages to a candidate go from their caller’s number. When a SIM goes to a new caller, change the name here.</p>' + (r.numbers.length ? r.numbers.map(function(n){
+        return '<div class="num"><div><b>' + esc(n.display_phone) + '</b><div class="m">' + esc([n.verified_name, n.quality && n.quality !== 'UNKNOWN' ? 'Quality ' + n.quality.toLowerCase() : ''].filter(Boolean).join(' · ')) + '</div></div>'
+          + '<select class="inp" data-num="' + n.id + '" aria-label="Caller for ' + esc(n.display_phone) + '"><option value="0">Nobody</option>' + r.team.map(function(u){ return '<option value="' + u.id + '"' + (u.id === n.user_id ? ' selected' : '') + '>' + esc(u.name) + '</option>'; }).join('') + '</select>'
+          + '<form data-test="' + n.id + '" style="display:flex;gap:8px;grid-column:1/-1"><input class="inp" type="tel" placeholder="Your mobile number" aria-label="Mobile number for the test" required style="max-width:240px"><button class="btn">Send a test</button></form></div>'; }).join('') : '<div class="m">This account has no numbers yet. Add one in Meta, then press Refresh.</div>') + '</div>';
+      h += '<div class="card"><h2>4. Messages Meta must approve</h2><p>Only these can start a chat, or continue one after 24 hours. Fields you can use: ' + r.fields.map(function(f){ return '<code>{' + f + '}</code>'; }).join(' ') + '</p>' + r.templates.map(function(t){
+        return '<form class="tp" data-tpl="' + t.key + '"><div style="display:flex;justify-content:space-between;gap:10px"><b>' + esc(t.label) + '</b><span class="st' + (/REJECT|PAUS|DISAB/.test(t.status) ? ' bad' : '') + '">' + esc(t.status ? (TS[t.status] || t.status) : 'Not sent yet') + '</span></div>' + (t.reason ? '<div class="bad" style="font-size:13px">Meta says: ' + esc(t.reason) + '</div>' : '') + (t.in_use && t.status !== 'APPROVED' ? '<div class="m">The earlier approved text is still in use.</div>' : '')
+          + '<textarea class="inp" name="body" aria-label="' + esc(t.label) + '" style="margin:8px 0">' + esc(t.body) + '</textarea>' + (t.buttons.length ? '<div class="m" style="margin-bottom:8px">Buttons: ' + esc(t.buttons.join(', ')) + '</div>' : '') + '<div class="bad" role="alert" hidden style="margin-bottom:8px"></div><button class="btn' + (t.status ? '' : ' p') + '">' + (t.status ? 'Send changed text to Meta' : 'Send to Meta') + '</button></form>'; }).join('') + '</div>';
+    }
+    $('setup').innerHTML = h + '</div>';
+  }
+  async function loadSetup(){ $('setup').innerHTML = '<div class="empty">Loading…</div>'; var r = await api('GET', '/setup'); if (r.ok) drawSetup(r); else $('setup').innerHTML = '<div class="empty bad">' + esc(r.error || 'Could not load.') + '</div>'; }
+  async function act(btn, method, path, body, done, err){
+    if (btn) btn.disabled = true;
+    var r = await api(method, path, body); if (btn) btn.disabled = false;
+    if (r.ok) { drawSetup(r); toast(done); } else if (err) { err.textContent = r.error || 'Could not save.'; err.hidden = false; } else { toast(r.error || 'Could not save.'); }
+    return r.ok;
+  }
+
+  $('tabs').addEventListener('click', function(e){
+    var b = e.target.closest('[data-tab]'); if (!b) return;
+    st.tab = b.getAttribute('data-tab');
+    this.querySelectorAll('[data-tab]').forEach(function(x){ x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
+    $('inbox').hidden = st.tab !== 'inbox'; $('setup').hidden = st.tab !== 'setup';
+    if (st.tab === 'setup') loadSetup(); else loadList();
+  });
+  $('list').addEventListener('click', function(e){
+    var b = e.target.closest('.it'); if (!b) return;
+    document.querySelectorAll('.it[aria-current]').forEach(function(x){ x.removeAttribute('aria-current'); }); b.setAttribute('aria-current', 'true');
+    openChat({chat_id: +b.getAttribute('data-id')});
+  });
+  $('q').addEventListener('input', function(){ clearTimeout(qT); qT = setTimeout(loadList, 300); });
+  $('un').addEventListener('change', loadList);
+  $('right').addEventListener('submit', function(e){ e.preventDefault(); send(); });
+  $('right').addEventListener('keydown', function(e){ if (e.target.id === 'txt' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+  $('right').addEventListener('click', async function(e){
+    var b = e.target.closest('[data-a]'); if (!b) return;
+    var a = b.getAttribute('data-a');
+    if (a === 'back') { st.key = null; $('inbox').classList.remove('open'); return; }
+    if (a === 'stop' && !confirm('Stop all WhatsApp messages to this person, from every number?')) return;
+    var r = await api('POST', '/stop', Object.assign({on: a === 'stop'}, st.chat.chat_id ? {chat_id: st.chat.chat_id} : {candidate_id: st.chat.candidate_id}));
+    toast(r.ok ? (a === 'stop' ? 'Messages stopped' : 'Messages allowed again') : r.error); st.sig = ''; openChat(st.key, true);
+  });
+  $('setup').addEventListener('click', function(e){
+    var b = e.target.closest('[data-a]'); if (!b) return;
+    if (b.getAttribute('data-a') === 'refresh') act(b, 'POST', '/refresh', {}, 'Up to date with Meta');
+    else if (confirm('Disconnect WhatsApp? Nothing can be sent or received until you connect again. Chats stay here.')) act(b, 'DELETE', '/account', null, 'Disconnected');
+  });
+  $('setup').addEventListener('change', async function(e){
+    var s = e.target; if (!s.hasAttribute('data-num')) return;
+    if (!await act(s, 'PUT', '/numbers/' + s.getAttribute('data-num'), {user_id: +s.value}, 'Saved')) drawSetup(st.setup);
+  });
+  $('setup').addEventListener('submit', function(e){
+    e.preventDefault();
+    var f = e.target, btn = f.querySelector('button'), err = f.querySelector('[role=alert]');
+    if (err) err.hidden = true;
+    if (f.id === 'acc') act(btn, 'POST', '/account', {waba_id: f.waba_id.value, token: f.token.value}, 'WhatsApp connected', err);
+    else if (f.hasAttribute('data-test')) act(btn, 'POST', '/numbers/' + f.getAttribute('data-test') + '/test', {phone: f.querySelector('input').value}, 'Test accepted by WhatsApp. Check that phone.');
+    else act(btn, 'POST', '/templates', {key: f.getAttribute('data-tpl'), body: f.body.value}, 'Sent to Meta for approval', err);
+  });
+  loadList();
+  var c = +new URLSearchParams(location.search).get('cand');
+  if (c) openChat({candidate_id: c});
+  setInterval(function(){ if (document.visibilityState !== 'visible' || st.tab !== 'inbox') return; loadList(); }, 20000);
+  setInterval(function(){ if (document.visibilityState === 'visible' && st.tab === 'inbox' && st.key) openChat(st.key, true); }, 7000);
+})();
+</script>
+</body>
+</html>

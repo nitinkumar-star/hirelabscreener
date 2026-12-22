@@ -175,6 +175,19 @@ def _wa_config():
     }
 
 
+def _asked_to_stop(phone):
+    """STOP is kept by the WhatsApp Desk (modules/wa_desk.py) and holds here too."""
+    try:
+        from modules.wa_desk import opted_out
+        conn = get_db()
+        try:
+            return bool(opted_out(conn, int(effective_company_id() or 0), phone))
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
 def wa_send_text(to_phone, text):
     """Send a plain text WhatsApp message via Meta Cloud API."""
     import requests as _req
@@ -185,6 +198,8 @@ def wa_send_text(to_phone, text):
     phone = re.sub(r'[^0-9]', '', to_phone)
     if len(phone) == 10:
         phone = '91' + phone
+    if _asked_to_stop(phone):
+        return False, 'This person asked us to stop messages.'
     try:
         resp = _req.post(
             f'https://graph.facebook.com/v18.0/{cfg["phone_id"]}/messages',
@@ -1342,6 +1357,15 @@ def wa_webhook_receive():
         for entry in data.get('entry', []):
             for change in entry.get('changes', []):
                 value = change.get('value', {})
+                # a number registered in the WhatsApp Desk: people answer there, not the AI.
+                # On a failure Meta gets a 500 and sends it again (repeats are ignored).
+                try:
+                    from modules.wa_desk import handle_value
+                    if isinstance(value, dict) and handle_value(value):
+                        continue
+                except Exception as e:
+                    print(f'[wa_desk] webhook error, asking Meta to repeat: {type(e).__name__}: {e}')
+                    return 'Error', 500
                 for msg in value.get('messages', []):
                     if msg.get('type') == 'text':
                         phone = msg.get('from', '')

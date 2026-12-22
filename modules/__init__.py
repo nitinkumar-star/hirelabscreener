@@ -91,6 +91,7 @@ _MODULE_NAMES = [
     'academy',         # HireLab Academy: every feature explained + ask a question (/academy)
     'skill_engine',    # Skill Engine phase 1: skill dictionary + job skill spec + candidate skill depth
     'call_desk',       # Call Desk: owner / sourcer / caller per position, calls with deadlines, handover (/call-desk)
+    'wa_desk',         # WhatsApp Desk: number per caller, inbox, templates, STOP (/wa-inbox); needs wa_agent + call_desk before it
     'memory',          # Memory: shared business notes for the team + Claude (/api/memory, context briefing)
 ]
 

@@ -7,8 +7,8 @@ an interested candidate gets a call with the caller, the caller submits to the c
 | Phase | What | State |
 |---|---|---|
 | 1 | Roles, caller assignment, personal Claude sign-in, duplicate stop, call list with results and deadlines, handover | Built (`modules/call_desk.py`) |
-| 2 | WhatsApp base on Meta's test number: number per caller, inbox, message status, intro template, STOP, chat moves with the caller | Next, after Phase 1 is approved |
-| 3 | Coexistence (phone app + ATS), "WhatsApp Connect", automatic intro with daily limits | Needs Meta approval |
+| 2 | WhatsApp base on Meta's test number: number per caller, inbox, message status, intro template, STOP, chat moves with the caller | Built (`modules/wa_desk.py`, `WHATSAPP_SETUP.md`) |
+| 3 | Coexistence (phone app + ATS), "WhatsApp Connect", automatic intro with daily limits | Next. Needs Meta approval |
 | 4 | AI conversation, details captured, call booked at the candidate's time, handover summary | |
 | 5 | Client submission from the ATS, daily report, performance, cost per position | |
 

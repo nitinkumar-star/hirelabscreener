@@ -922,6 +922,7 @@ body{font-size:14px !important; line-height:1.5}
     <a href="#jobs" class="sb-gear" id="sb-jobs" onclick="return navClick(event,openJobs)"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 012-2h4a2 2 0 012 2v2"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Jobs</span><span class="sb-nav-sub">All mandates &middot; pipeline</span></span><span class="sb-nav-count w1-only" id="nav-jobs-count"></span></a>
     <a href="#tasks" class="sb-gear" id="sb-tasks" onclick="return navClick(event,openTasks)"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 12l3 3 5-6"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Tasks</span><span class="sb-nav-sub">Reminders &middot; interviews &middot; follow-ups</span></span><span class="sb-nav-badge" id="nav-tasks-badge" style="display:none"></span></a>
     <a href="/call-desk" class="sb-gear" id="sb-calldesk"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Call Desk</span><span class="sb-nav-sub">Calls to make &middot; deadlines</span></span></a>
+    <a href="/wa-inbox" class="sb-gear" id="sb-wainbox"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 20l1.2-4A8 8 0 1 1 8.4 19L4 20z"/><path d="M8.5 10.5h7M8.5 13.5h4.5"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">WhatsApp</span><span class="sb-nav-sub">Candidate chats</span></span></a>
     <a href="#memory" class="sb-gear" id="sb-memory" data-act="mem-nav"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3a6 6 0 00-6 6c0 2.2 1.2 3.6 2.4 4.8.8.8 1.6 1.7 1.6 3.2h4c0-1.5.8-2.4 1.6-3.2C16.8 12.6 18 11.2 18 9a6 6 0 00-6-6zM10 20h4"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Memory</span><span class="sb-nav-sub">Client &amp; team notes</span></span></a>
     <!-- Analytics merged into Home (Oct 2026) -->
     <a href="#crm" class="sb-gear" id="sb-crm" onclick="return navClick(event,openCrm)"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21h18M4 21V8l8-5 8 5v13M9 21v-6h6v6"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Clients (CRM)</span><span class="sb-nav-sub">Companies &middot; contacts &middot; org chart</span></span></a>
@@ -1970,6 +1971,7 @@ var TOUR_STEPS = [
   ['sb-talentmap', 'Company Talent Map', 'Everyone you know at one company side by side &mdash; a clean view you can show a client. Opens in its own page.'],
   ['sb-newsletter', 'Market Pulse', 'A monthly newsletter to your talent segments. Opens in its own page.'],
   ['sb-calldesk', 'Call Desk', 'Your calls for today with their deadlines. Owners and admins see the whole team here.'],
+  ['sb-wainbox', 'WhatsApp', 'Chats with your candidates, sent from the caller\'s own number. Admins connect the numbers under Setup.'],
   ['sb-hotlist', 'Hot List', 'Who to call today, ranked by how engaged each candidate is. Opens in its own page.'],
   ['sb-teamactivity', 'Team Activity', 'For admins: who worked when, stage moves and which positions each recruiter is on. Opens in its own page.'],
   ['sb-orgmap', 'Org Map', 'Map a company\'s reporting lines for talent mapping. Opens in its own page.'],
@@ -3059,6 +3061,8 @@ function _ntfMeta(n){
   if (n.kind === 'fl_upload') return { icon:'\uD83D\uDCE5', label:'New CV from freelancer', color:'#0F6E56', bg:'#ECFDF3' };
   if (n.kind === 'call_late' || n.kind === 'call_missed' || n.kind === 'call_nocaller') return { icon:'\u23F0', label:'Call Desk \u00B7 needs attention', color:'#B42318', bg:'#FEF3F2' };
   if (String(n.kind||'').indexOf('call_') === 0) return { icon:'\uD83D\uDCDE', label:'Call Desk', color:'#0F6E56', bg:'#ECFDF3' };
+  if (n.kind === 'wa_failed' || n.kind === 'wa_stop') return { icon:'\u26A0\uFE0F', label:'WhatsApp', color:'#B42318', bg:'#FEF3F2' };
+  if (n.kind === 'wa_reply') return { icon:'\uD83D\uDCAC', label:'WhatsApp', color:'#0F6E56', bg:'#ECFDF3' };
   if (n.kind === 'mandate_assigned') return { icon:'\uD83D\uDCBC', label:'New position assigned to you', color:'#3538CD', bg:'#EEF0FF' };
   if (n.kind === 'cand_update') return { icon:'\uD83D\uDCDD', label:'Candidate updated their profile', color:'#B54708', bg:'#FFF6E5' };
   if (n.kind === 'job_apply') return { icon:'\uD83D\uDCE8', label:'New application via job link', color:'#0F6E56', bg:'#ECFDF3' };
@@ -3124,7 +3128,8 @@ function ntfRenderPopups(animate){
       + '</div>'
       + '<div style="padding:10px 14px 12px;display:flex;gap:8px;justify-content:flex-end">'
       +   '<button class="ntf-btn" style="background:#F2F4F7;color:#344054" onclick="ntfAck([' + n.id + '])">Got it</button>'
-      +   (n.candidate_id ? '<button class="ntf-btn" style="background:' + m.color + ';color:#fff" onclick="ntfOpen(' + n.id + ')">Open candidate &#8594;</button>'
+      +   (/^wa_(reply|stop|failed)$/.test(String(n.kind||'')) ? '<button class="ntf-btn" style="background:' + m.color + ';color:#fff" onclick="ntfOpen(' + n.id + ')">Open chat &#8594;</button>'
+           : n.candidate_id ? '<button class="ntf-btn" style="background:' + m.color + ';color:#fff" onclick="ntfOpen(' + n.id + ')">Open candidate &#8594;</button>'
            : /^call_/.test(String(n.kind||'')) ? '<button class="ntf-btn" style="background:' + m.color + ';color:#fff" onclick="ntfOpen(' + n.id + ')">Open Call Desk &#8594;</button>'
            : (String(n.kind||'').indexOf('chat_') === 0 ? '<button class="ntf-btn" style="background:' + m.color + ';color:#fff" onclick="ntfOpen(' + n.id + ')">Open chat &#8594;</button>' : ''))
       + '</div></div>';
@@ -3163,6 +3168,7 @@ async function ntfOpen(id){
   if (n && n.kind === 'bd_reply') { if (typeof openBd === 'function') openBd('calling'); return; }
   if (n && String(n.kind||'').indexOf('chat_') === 0) { var _q = n.kind === 'chat_mention' ? '?mentions=1' : n.kind === 'chat_thread' ? '?threads=1' : ''; if (window.hlOpenPage) hlOpenPage('/team-chat', _q || undefined); else location.href = '/team-chat' + _q; return; }
   if (n && /^call_/.test(String(n.kind||'')) && !n.candidate_id) { if (window.hlOpenPage) hlOpenPage('/call-desk'); else location.href = '/call-desk'; return; }
+  if (n && /^wa_(reply|stop|failed)$/.test(String(n.kind||''))) { var _w = n.candidate_id ? '?cand=' + n.candidate_id : ''; if (window.hlOpenPage) hlOpenPage('/wa-inbox', _w || undefined); else location.href = '/wa-inbox' + _w; return; }
   if (!n || !n.candidate_id) return;
   var isFl = S.currentUser && S.currentUser.role === 'freelancer_sourcer';
   if (isFl) {
