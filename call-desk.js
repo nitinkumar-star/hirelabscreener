@@ -70,6 +70,7 @@
     if (r.sourcer.name) h += ' &nbsp; Sourced by: <b>' + esc(r.sourcer.name) + '</b>';
     if (r.open) h += '<br>Next call: <b' + (r.open.late ? ' style="color:#B3261E"' : '') + '>' + esc(r.open.due) + (r.open.late ? ' (late)' : '') + '</b>';
     if (r.can.schedule && r.caller.id) h += (r.open ? '' : '<br>') + '<button style="' + lk + (r.open ? '' : ';margin-left:0') + '" data-cd="time" data-c="' + cid + '">' + (r.open ? 'Change time' : 'Fix a call') + '</button>';
+    if (r.can.whatsapp) h += '<button style="' + lk + '" data-cd="wa" data-c="' + cid + '">WhatsApp chat</button>';
     if (r.history.length) h += '<details style="margin-top:2px"><summary style="cursor:pointer">' + r.history.length + ' call' + (r.history.length === 1 ? '' : 's') + ' made, last: ' + esc(r.history[0].outcome_label) + '</summary>'
       + r.history.map(function(t){ return '<div><b>' + esc(t.outcome_label) + '</b>' + (t.outcome_note ? ': ' + esc(t.outcome_note) : '') + ' <span style="color:var(--muted)">' + esc(t.done) + (t.done_by ? ', ' + esc(t.done_by) : '') + '</span></div>'; }).join('')
       + r.moves.map(function(m){ return '<div style="color:var(--muted)">Caller changed' + (m.from ? ' from ' + esc(m.from) : '') + ' to ' + esc(m.to || 'nobody') + ', ' + esc(m.at) + (m.by ? ', by ' + esc(m.by) : '') + '</div>'; }).join('') + '</details>';
@@ -102,6 +103,7 @@
     var a = b.getAttribute('data-cd'), c = +b.getAttribute('data-c');
     if (a === 'team-save') saveTeam(b, true);
     else if (a === 'caller-save') saveTeam(b, false);
+    else if (a === 'wa') { if (window.hlOpenPage) hlOpenPage('/wa-inbox', '?cand=' + c); else location.href = '/wa-inbox?cand=' + c; }
     else if (a === 'pick' || a === 'time') form(c, a);
     else saveForm(b, c, a.replace('-save', ''));
   });
@@ -116,8 +118,17 @@
     b.style.cssText = 'margin-left:auto;font-size:11px;font-weight:700;padding:1px 8px;border-radius:9px;' + (r.late ? 'background:#FDECEA;color:#B3261E' : 'background:#E6F4EE;color:#0F6E56');
     b.textContent = r.today; b.title = r.today + ' calls today' + (r.late ? ', ' + r.late + ' due now' : '');
   };
-  setTimeout(CD.count, 3000);
-  setInterval(function(){ if (document.visibilityState === 'visible') CD.count(); }, 120000);
+  CD.waCount = async function(){
+    var el = document.getElementById('sb-wainbox');
+    if (!el || typeof S === 'undefined' || !S || !S.currentUser || S.currentUser.role === 'freelancer_sourcer') return;
+    var r = await api('GET', '/wa-desk/count'), b = document.getElementById('wa-count');
+    if (!r.ok || !r.unread) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement('span'); b.id = 'wa-count'; el.appendChild(b); }
+    b.style.cssText = 'margin-left:auto;font-size:11px;font-weight:700;padding:1px 8px;border-radius:9px;background:#E6F4EE;color:#0F6E56';
+    b.textContent = r.unread; b.title = r.unread + ' chat' + (r.unread === 1 ? '' : 's') + ' waiting for your reply';
+  };
+  setTimeout(function(){ CD.count(); CD.waCount(); }, 3000);
+  setInterval(function(){ if (document.visibilityState === 'visible') { CD.count(); CD.waCount(); } }, 60000);
 
   function hook(){
     var f = window.renderProfileDetail;

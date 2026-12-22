@@ -80,6 +80,7 @@ _RULES = [(re.compile(p), t, c) for p, t, c in [
     (r'^/api/offers/(\d+)(/|$)', 'offers', 'company_id'),
     # WhatsApp
     (r'^/api/wa/conversations/(\d+)(/|$)', 'wa_conversations', 'company_id'),
+    (r'^/api/wa-desk/numbers/(\d+)(/|$)', 'wa_numbers', 'company_id'),
     (r'^/api/wa/escalations/(\d+)(/|$)', 'wa_escalations', 'company_id'),
     (r'^/api/wa/learned/(\d+)(/|$)', 'wa_learned_responses', 'company_id'),
     (r'^/api/wa-suggestions/(\d+)(/|$)', 'wa_suggestions', 'company_id'),
