@@ -75,6 +75,37 @@ SCRIPT = textwrap.dedent(r'''
     out['mandates'] = json.loads(res['content'][0]['text']) if not res.get('isError') else res
     res = rpc('tools/call', {'name': 'ats_read', 'arguments': {'path': '/api/settings'}})[1]['result']
     out['refused'] = res['content'][0]['text']
+    # personal sign-in: Claude works as the sourcer, not as the service account
+    c = server.get_db()
+    for uid, un in ((9803, 'conn_src'), (9804, 'conn_other')):
+        c.execute("INSERT OR REPLACE INTO users (id, username, password_hash, display_name, role, status, company_id, "
+                  "is_company_admin, created_at) VALUES (?,?,?,?,?,?,?,0,?)",
+                  (uid, un, server.hash_password('user-pass-123'), un, 'user', 'approved', CO, now))
+    mine = c.execute("INSERT INTO mandates (owner_id, client, role, status, assigned_user_id, created_at) VALUES (?,?,?,?,?,?)",
+                     (CO, 'Acme', 'Sourcer Role', 'active', 9803, now)).lastrowid
+    c.commit(); c.close()
+    import mcp_server
+    mcp_server.ALLOW_WRITES = True
+    out['user_form'] = 'name="username"' in page.get_data(as_text=True)
+    bad = cl.post('/connector/authorize', data=dict(q, username='conn_src', password='wrong'))
+    out['user_wrong'] = [bad.status_code, 'Invalid username or password' in bad.get_data(as_text=True)]
+    ok = cl.post('/connector/authorize', data=dict(q, username='conn_src', password='user-pass-123'))
+    code = parse_qs(urlsplit(ok.headers['Location']).query)['code'][0]
+    tok = cl.post('/connector/token', data={'code': code, 'code_verifier': verifier}).get_json()
+    SA, A = A, dict(H, Authorization='Bearer ' + tok['access_token'])
+    res = rpc('tools/call', {'name': 'list_mandates', 'arguments': {}})[1]['result']
+    out['user_sees'] = [m['role'] for m in json.loads(res['content'][0]['text'])['mandates']]
+    res = rpc('tools/call', {'name': 'add_candidate', 'arguments': {'mandate_id': mine, 'name': 'Claude Cand', 'phone': '9812345678'}})[1]['result']
+    cid = json.loads(res['content'][0]['text'])['ids'][0]
+    c = server.get_db()
+    out['added_by'] = c.execute('SELECT actor_id FROM stage_history WHERE candidate_id=?', (cid,)).fetchone()[0]
+    other = c.execute("SELECT id FROM mandates WHERE role='Connector Role'").fetchone()[0]
+    res = rpc('tools/call', {'name': 'add_candidate', 'arguments': {'mandate_id': other, 'name': 'X'}})[1]['result']
+    out['user_other_job'] = bool(res.get('isError'))
+    c.execute('UPDATE users SET session_version=1 WHERE id=9803'); c.commit(); c.close()
+    out['user_after_new_password'] = rpc('initialize')[0]
+    A = SA
+    out['service_still'] = rpc('initialize')[0]
     out['notif'] = cl.post('/connector/mcp', json={'jsonrpc': '2.0', 'method': 'notifications/initialized'}, headers=A).status_code
     out['get'] = cl.get('/connector/mcp', headers=A).status_code
     print('RESULT' + json.dumps(out))
@@ -115,6 +146,10 @@ def test_connector_inside_the_ats():
     assert 'send_candidate_email' not in out['tools']          # writes off
     assert any(m.get('role') == 'Connector Role' for m in out['mandates']['mandates']), out['mandates']
     assert 'error' in out['refused']                            # not in the catalog
+    assert out['user_form'] and out['user_wrong'] == [401, True]
+    assert out['user_sees'] == ['Sourcer Role']                 # only their own position
+    assert out['added_by'] == 9803 and out['user_other_job']
+    assert out['user_after_new_password'] == 401 and out['service_still'] == 200
     assert out['notif'] == 202
     assert out['get'] == 405
 

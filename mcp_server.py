@@ -96,7 +96,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.5.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.6.0"}
 
 
 class ATSHTTPError(Exception):
@@ -831,7 +831,9 @@ TOOLS = [
     {
         "name": "add_candidate",
         "description": ("Add a NEW candidate to a mandate's pipeline. Use after confirming the mandate id "
-                        "with list_mandates. Source: POST /api/mandates/<mandate_id>/candidates/bulk."),
+                        "with list_mandates. Always pass phone and email when known: someone already on this position is not added "
+                        "again and comes back under `skipped`; `already_known` means they are also on another position. "
+                        "Source: POST /api/mandates/<mandate_id>/candidates/bulk."),
         "handler": tool_add_candidate, "write": True,
         "annotations": {"title": "Add candidate", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
         "inputSchema": {
@@ -1261,10 +1263,21 @@ button{{width:100%;margin-top:12px;padding:11px;background:#7a3b12;color:#fff;bo
 font-size:14px;font-weight:600;cursor:pointer}}.err{{color:#b3261e;font-size:12px;margin-top:8px}}</style></head>
 <body><form class="card" method="POST" action="{action}">
 <h1>Connect HireLab Screener</h1>
-<p>Enter your connector secret to let Claude access your ATS. This is the MCP_SECRET set in Render.</p>
-<input type="password" name="secret" placeholder="Connector secret" autofocus autocomplete="off">
+{fields}
 {hidden}{error}
 <button type="submit">Authorize</button></form></body></html>"""
+
+_SECRET_FIELDS = """<p>Enter your connector secret to let Claude access your ATS. This is the MCP_SECRET set in Render.</p>
+<input type="password" name="secret" placeholder="Connector secret" autofocus autocomplete="off">"""
+
+# Inside the ATS each person signs in as themselves, so profiles Claude adds carry
+# their name and they only reach their own positions.
+_USER_FIELDS = """<p>Sign in with your own HireLab username and password. Claude will only see and do what your account can.</p>
+<input type="text" name="username" placeholder="Username" autofocus autocomplete="username" aria-label="Username">
+<input type="password" name="password" placeholder="Password" autocomplete="current-password" aria-label="Password" style="margin-top:10px">
+<details style="margin-top:12px;font-size:12px;color:#6b5a50"><summary>Use the connector secret instead (admin)</summary>
+<input type="password" name="secret" placeholder="Connector secret" autocomplete="off" aria-label="Connector secret" style="margin-top:8px"></details>"""
+
 
 def _authorize_params(source):
     keys = ("client_id", "redirect_uri", "state", "code_challenge",
@@ -1280,23 +1293,35 @@ def _hidden_inputs(params):
         for k, v in params.items())
 
 
-def authorize(method, source, prefix=""):
+def authorize(method, source, prefix="", signin=None):
     """The sign-in step. `source` is the query (GET) or the posted form (POST).
     Returns (status, kind, content): kind is "html", "text" or "redirect"
-    (content is then the Location URL)."""
+    (content is then the Location URL).
+
+    `signin(username, password)` -> (claims, error) turns on personal sign-in; the
+    claims travel inside the signed code and token. Without it, or when the
+    connector secret is typed, the token acts as the service account."""
     params = _authorize_params(source)
     if not _redirect_ok(params.get("redirect_uri", "")):
         return 400, "text", "This connector only works from Claude (unknown redirect_uri)."
     action = f"{prefix}/authorize"
+    fields = _USER_FIELDS if signin else _SECRET_FIELDS
+
+    def form(error=""):
+        return _AUTHORIZE_FORM.format(action=action, fields=fields, hidden=_hidden_inputs(params),
+                                      error=f'<div class="err">{_html.escape(error)}</div>' if error else "")
     if method == "GET":
-        return 200, "html", _AUTHORIZE_FORM.format(action=action, hidden=_hidden_inputs(params), error="")
-    secret_ok = bool(MCP_SECRET) and hmac.compare_digest((source.get("secret") or ""), MCP_SECRET)
-    if not secret_ok:
-        return 401, "html", _AUTHORIZE_FORM.format(
-            action=action, hidden=_hidden_inputs(params),
-            error='<div class="err">Wrong secret. Try again.</div>')
+        return 200, "html", form()
+    claims = {}
+    if signin and (source.get("username") or "").strip() and not source.get("secret"):
+        claims, problem = signin(source.get("username").strip(), source.get("password") or "")
+        if not claims:
+            return 401, "html", form(problem or "Wrong username or password.")
+    elif not (MCP_SECRET and hmac.compare_digest((source.get("secret") or "").encode(), MCP_SECRET.encode())):
+        return 401, "html", form("Wrong secret. Try again." if source.get("secret") or not signin
+                                 else "Enter your username and password.")
     redirect_uri = params["redirect_uri"]
-    code = _sign("code", {"cc": params.get("code_challenge", ""), "exp": time.time() + 300})  # 5 min
+    code = _sign("code", {**claims, "cc": params.get("code_challenge", ""), "exp": time.time() + 300})  # 5 min
     q = {"code": code}
     if params.get("state"):
         q["state"] = params["state"]
@@ -1315,15 +1340,21 @@ def token_exchange(form):
         calc = _b64u(hashlib.sha256((form.get("code_verifier", "")).encode()).digest())
         if not hmac.compare_digest(calc, cc):
             return 400, {"error": "invalid_grant", "error_description": "PKCE failed"}
-    access = _sign("token", {"exp": time.time() + 30 * 24 * 3600})   # 30 days
+    who = {k: data[k] for k in ("u", "v") if k in data}              # personal sign-in, if any
+    access = _sign("token", {**who, "exp": time.time() + 30 * 24 * 3600})   # 30 days
     return 200, {"access_token": access, "token_type": "Bearer", "expires_in": 30 * 24 * 3600}
 
 
-def bearer_ok(auth_header):
+def bearer_claims(auth_header):
+    """The signed token's content, or None when it is missing, forged or expired."""
     auth = auth_header or ""
     if not auth.lower().startswith("bearer "):
-        return False
-    return _verify("token", auth[7:].strip()) is not None
+        return None
+    return _verify("token", auth[7:].strip())
+
+
+def bearer_ok(auth_header):
+    return bearer_claims(auth_header) is not None
 
 
 def unauthorized_header(base, prefix=""):

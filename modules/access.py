@@ -355,6 +355,7 @@ _OBJECT_ROUTES = [(re.compile(p), k) for p, k in [
     (r'^/api/wa-suggestions/(\d+)(/|$)', 'wasugg'),
     (r'^/api/email-agent/item/(\d+)(/|$)', 'agentitem'),
     (r'^/api/scheduler/meetings/(\d+)(/|$)', 'meeting'),
+    (r'^/api/call-desk/tasks/(\d+)(/|$)', 'calltask'),
     (r'^/api/(?:cv|cv-view)/(.+)$', 'cvfile'),
     (r'^/api/calls/(.+)$', 'callfile'),
 ]]
@@ -390,6 +391,7 @@ _RESOLVE_SQL = {
     'draft':      "SELECT d.mandate_id AS m, 0 AS c FROM submission_drafts d WHERE d.id=? AND d.owner_id=?",
     'offer':      "SELECT o.mandate_id AS m, o.candidate_id AS c FROM offers o WHERE o.id=? AND o.company_id=?",
     'waconv':     "SELECT w.mandate_id AS m, w.candidate_id AS c FROM wa_conversations w WHERE w.id=? AND w.company_id=?",
+    'calltask':   "SELECT t.mandate_id AS m, t.candidate_id AS c FROM call_tasks t WHERE t.id=? AND t.company_id=?",
     'agentitem':  "SELECT a.mandate_id AS m, a.candidate_id AS c FROM agent_items a WHERE a.id=? AND a.owner_id=?",
     'outreach':   "SELECT o.mandate_id AS m, o.candidate_id AS c FROM outreach_log o WHERE o.id=? AND o.owner_id=?",
 }
