@@ -420,7 +420,11 @@ def _obj_ok(conn, kind, ident, write, path):
         safe = os.path.basename(ident or '')
         r = conn.execute('SELECT id FROM candidates WHERE cv_path=? AND owner_id=? ORDER BY id DESC LIMIT 1',
                          (safe, su[1])).fetchone()
-        return bool(r) and can_see_candidate(conn, r['id'])
+        if not r:                            # an older CV, kept when a newer one came in
+            from modules.one_person import is_old_cv
+            old = is_old_cv(conn, safe, su[1])
+            return bool(old) and can_see_candidate(conn, old)
+        return can_see_candidate(conn, r['id'])
     if kind == 'callfile':
         m = re.match(r'call_(\d+)_', os.path.basename(ident or ''))
         return bool(m) and can_see_candidate(conn, int(m.group(1)))

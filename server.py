@@ -6889,33 +6889,11 @@ def _save_naukri_ref(conn, cid, ref):
 def _link_to_known_person(conn, cid):
     """A NEW record for someone already in the database (same email or phone) is
     linked to that person (copied_from), so they show once in Talent and their
-    profile lists every job. Never merges or changes the other records."""
+    profile lists every job. A likely-but-not-certain match becomes a "same
+    person?" question on the profile (modules/one_person.py)."""
     try:
-        r = conn.execute('SELECT id, owner_id, email, phone, copied_from FROM candidates WHERE id=?', (cid,)).fetchone()
-        if not r or int(r['copied_from'] or 0):
-            return None
-        em = (r['email'] or '').strip().lower()
-        ph = _wa_norm_phone10(r['phone'] or '')
-        other = None
-        if em:
-            other = conn.execute("SELECT id, copied_from FROM candidates WHERE owner_id=? AND id!=? "
-                                 "AND LOWER(TRIM(COALESCE(email,'')))=? ORDER BY id LIMIT 1",
-                                 (r['owner_id'], cid, em)).fetchone()
-        if not other and len(ph) == 10:
-            for o in conn.execute("SELECT id, copied_from, phone FROM candidates WHERE owner_id=? AND id!=? "
-                                  "AND COALESCE(phone,'') LIKE ? ORDER BY id", (r['owner_id'], cid, '%' + ph[-4:] + '%')):
-                if _wa_norm_phone10(o['phone']) == ph:
-                    other = o; break
-        if not other:
-            return None
-        root = int(other['copied_from'] or 0) or int(other['id'])
-        if root == cid:
-            return None
-        # this record must not already be the root of others
-        if conn.execute('SELECT 1 FROM candidates WHERE copied_from=? LIMIT 1', (cid,)).fetchone():
-            return None
-        conn.execute('UPDATE candidates SET copied_from=? WHERE id=?', (root, cid))
-        return root
+        from modules.one_person import after_insert
+        return after_insert(conn, cid)
     except Exception as _e:
         print('[person-link]', _e)
         return None
@@ -6925,7 +6903,8 @@ def _link_to_known_person(conn, cid):
 def extension_push():
     """Receive a candidate pushed from the Naukri Chrome extension.
     - Requires phone OR email present (locked profiles without contact are rejected by the extension).
-    - If a candidate with the same phone exists in the SAME mandate -> UPDATE it.
+    - A known person (any job or the Central Database) -> their one profile is UPDATED
+      and shows on the chosen mandate too.
     - Otherwise INSERT a new candidate into the chosen mandate at 'Screening' stage.
     """
     if request.method == 'OPTIONS':
@@ -6993,14 +6972,13 @@ def extension_push():
         skills = [s.strip() for s in skills.split(',') if s.strip()]
     skills_json = json.dumps(skills)
 
+    _central_mid = get_or_create_central_mandate()       # before any write: it opens its own connection
     conn = get_db(); c = conn.cursor()
 
-    # ── Duplicate detection by EMAIL ──────────────────────────────────────
-    # Same email in the SAME mandate  -> UPDATE the CV/profile fields, but
-    #   NEVER touch the stage, journey (stage_history) or comments.
-    # Same email in a DIFFERENT mandate -> still create a NEW entry here
-    #   (each mandate has its own pipeline); we just tell the user it exists
-    #   elsewhere so they have context.
+    # ── Known person? ─────────────────────────────────────────────────────
+    # Known anywhere in this company (e-mail, phone, LinkedIn or Naukri link) ->
+    # the SAME profile is updated and shows on this job too; stage, notes and
+    # journey are never touched, blanks never wipe anything (modules/one_person.py).
     # Duplicate check. For FREELANCERS this is a hard block (per spec):
     # if the candidate already exists on this mandate (phone OR email match),
     # reject the upload entirely.
@@ -7025,45 +7003,20 @@ def extension_push():
                             'message': 'This candidate is already sourced on this mandate.',
                             'existing_name': dup['name']}), 409
 
-    existing = None
-    other_mandates = []
-    if email:
-        existing = c.execute(
-            'SELECT * FROM candidates WHERE mandate_id=? AND LOWER(email)=LOWER(?) LIMIT 1',
-            (mid, email)
-        ).fetchone()
-        # Find this person in OTHER mandates owned by the same user (for info)
-        rows = c.execute(
-            'SELECT c.id, m.role, m.client FROM candidates c '
-            'JOIN mandates m ON m.id = c.mandate_id '
-            'WHERE LOWER(c.email)=LOWER(?) AND c.mandate_id!=? AND m.owner_id=?',
-            (email, mid, effective_user_id())
-        ).fetchall()
-        other_mandates = [ (r['role'] + ' @ ' + r['client']) for r in rows ]
-
-    if existing:
-        # UPDATE profile/CV fields ONLY. Do NOT modify stage, stage_history,
-        # recruiter_feedback, client_feedback, general_comments, wa_response.
-        c.execute(
-            'UPDATE candidates SET name=?,company=?,designation=?,experience=?,ctc_current=?,'
-            'ctc_expected=?,notice_period=?,location=?,phone=?,key_skills=?,updated_at=? WHERE id=?',
-            (name, d.get('company',''), d.get('designation',''), fnum(d.get('experience')),
-             fnum(d.get('ctc_current')), fnum(d.get('ctc_expected')), inum(d.get('notice_period')),
-             d.get('location',''), phone or existing['phone'], skills_json, ts(), existing['id'])
-        )
-        _save_wh_for(conn, existing['id'], d.get('work_history'))
-        conn.execute('UPDATE candidates SET qualification=?, specialization=?, preferred_location=?, linkedin_url=?, ai_insight_cv=? WHERE id=?',
-                     (d.get('qualification',''), d.get('specialization',''), d.get('preferred_location',''),
-                      d.get('linkedin_url',''), d.get('ai_insight_cv',''), existing['id']))
-        if norm_gender(d.get('gender')):          # a blank never wipes a known gender
-            conn.execute('UPDATE candidates SET gender=? WHERE id=?', (norm_gender(d.get('gender')), existing['id']))
-        save_sales_profile(conn, existing['id'], d)
-        _save_naukri_ref(conn, existing['id'], d.get('naukri_ref'))
-        conn.commit(); conn.close()
-        return jsonify({'ok': True, 'action': 'updated', 'candidate_id': existing['id'],
-                        'mandate_id': mid, 'central': _to_central,
-                        'name': name, 'preserved': True,
-                        'message': 'CV & details updated. Stage, journey and comments preserved.'})
+    if not _is_freelancer_upload:
+        from modules import one_person as _op
+        got = _op.absorb(conn, effective_company_id(), dict(d, name=name, phone=phone, email=email), mid, _central_mid,
+                         'Naukri', 'Pushed from Naukri')
+        if got:
+            jobs = _op.visible_jobs(conn, got['also'])
+            conn.commit(); conn.close()
+            _touch_mandate_usage(mid)
+            resp = {'ok': True, 'action': 'added' if got['how'] in ('moved', 'copied') else 'updated',
+                    'candidate_id': got['id'], 'mandate_id': got['mandate_id'], 'central': _to_central and got['how'] == 'here',
+                    'name': name, 'preserved': True, 'existing': True, 'message': _op.say(got['how'], jobs)}
+            if jobs:
+                resp['also_in'] = jobs
+            return jsonify(resp)
 
     c.execute(
         'INSERT INTO candidates (mandate_id,name,company,designation,experience,ctc_current,'
@@ -7107,9 +7060,6 @@ def extension_push():
             print(f'[notifications] upload hook: {_ne}')
     resp = {'ok': True, 'action': 'added', 'candidate_id': cid, 'name': name,
             'mandate_id': mid, 'central': _to_central}
-    if other_mandates:
-        resp['also_in'] = other_mandates
-        resp['message'] = 'Added here. This person also exists in: ' + ', '.join(other_mandates)
     return jsonify(resp)
 
 def _touch_mandate_usage(mid):
@@ -11581,28 +11531,13 @@ def agent_add_to_pipeline():
     conn = get_db(); oid = effective_company_id()
     if not _tenant_owns_mandate(conn, mid):
         conn.close(); return jsonify({'error': 'mandate not found'}), 404
-    src = conn.execute("SELECT name,company,designation,experience,ctc_current,ctc_expected,notice_period,"
-                       "location,phone,email,career_summary,key_skills FROM candidates "
-                       "WHERE id=? AND owner_id=?", (cid, oid)).fetchone()
+    from modules.matching import place_in_job, load_src
+    src = load_src(conn, oid, cid)
     if not src:
         conn.close(); return jsonify({'error': 'candidate not found'}), 404
-    dup = conn.execute("SELECT id FROM candidates WHERE mandate_id=? AND LOWER(COALESCE(name,''))=? "
-                       "AND COALESCE(phone,'')=?", (mid, (src['name'] or '').lower(), src['phone'] or '')).fetchone()
-    if dup:
-        conn.close(); return jsonify({'ok': True, 'id': dup['id'], 'already': True})
-    c = conn.cursor()
-    c.execute("INSERT INTO candidates (mandate_id,name,company,designation,experience,ctc_current,ctc_expected,"
-              "notice_period,location,phone,email,career_summary,key_skills,screening_decision,ai_reasoning,"
-              "stage,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-              (mid, src['name'], src['company'], src['designation'], src['experience'], src['ctc_current'],
-               src['ctc_expected'], src['notice_period'], src['location'], src['phone'], src['email'],
-               src['career_summary'], src['key_skills'], 'worth_opening', 'Added to pipeline by agent',
-               'Screening', ts(), ts()))
-    nid = c.lastrowid
-    c.execute("INSERT INTO stage_history (candidate_id,from_stage,to_stage,note,created_at) VALUES (?,?,?,?,?)",
-              (nid, '', 'Screening', 'Added to pipeline by agent', ts()))
+    how, nid = place_in_job(conn, src, int(mid), 'Added to pipeline by agent')
     conn.commit(); conn.close()
-    return jsonify({'ok': True, 'id': nid})
+    return jsonify({'ok': True, 'id': nid or int(cid), 'already': how == 'already'})
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -17660,6 +17595,11 @@ def emailbox_to_candidate(eid):
             return jsonify({'error': 'Could not tell who this candidate is — add them manually.'}), 400
 
         ex = _eb_find_existing(conn, oid, cemail, phone)
+        if ex and s('name'):
+            # A CV forwarded by someone else: the address is the sender's, the CV is not theirs.
+            from modules.one_person import _names_ok
+            if not _names_ok(s('name'), conn.execute('SELECT name FROM candidates WHERE id=?', (ex,)).fetchone()['name']):
+                ex = None
         if ex and not d.get('force_new'):
             try:
                 from modules.access import can_see_candidate
@@ -17678,6 +17618,14 @@ def emailbox_to_candidate(eid):
                     msg = 'Already in your database — ' + ('moved onto' if how == 'moved' else 'added to') + \
                           ' this job too, and linked this conversation.'
             if visible:
+                from modules import one_person as _op
+                if att and s('name'):
+                    _op.update_person(conn, oid, ex, parsed, 'the CV in an e-mail')
+                    fname = 'c%s_%s%s' % (ex, datetime.datetime.now().strftime('%Y%m%d%H%M%S%f'),
+                                          Path(att['filename']).suffix.lower())
+                    shutil.copyfile(att['path'], os.path.join(CV_DIR, fname))
+                    _op.store_cv(conn, oid, ex, fname, att['filename'])
+                    msg += ' Their profile and CV were updated.'
                 _eb_link_thread(conn, oid, row, ex)
                 conn.commit()
             return jsonify({'ok': True, 'existing': True, 'linked': visible,
@@ -22452,8 +22400,6 @@ def public_save_candidate(token):
             if ext in ['.pdf', '.doc', '.docx']:
                 fname = 'c' + str(cid) + '_' + datetime.datetime.now().strftime('%Y%m%d%H%M%S') + ext
                 f.save(os.path.join(CV_DIR, fname))
-                sets.append('cv_path=?'); vals.append(fname)
-                sets.append('cv_original_name=?'); vals.append(f.filename)
                 resume_saved = True
 
     if sets:
@@ -22461,12 +22407,11 @@ def public_save_candidate(token):
         conn.execute('UPDATE candidates SET ' + ','.join(sets) + ',updated_at=? WHERE id=?', vals)
         try:   # the person's records on their other jobs get the same details
             _sync_person_fields(conn, cid, [s.split('=')[0] for s in sets])
-            if resume_saved:
-                _r0 = int(c['copied_from'] or 0) or cid
-                conn.execute("UPDATE candidates SET cv_path=?, cv_original_name=? WHERE owner_id=? AND id!=? "
-                             "AND (id=? OR copied_from=?)", (fname, f.filename, c['owner_id'], cid, _r0, _r0))
         except Exception as _se:
             print('[person-sync]', _se)
+    if resume_saved:
+        from modules.one_person import store_cv
+        store_cv(conn, c['owner_id'], cid, fname, f.filename)
     conn.execute('UPDATE candidates SET update_submitted_at=? WHERE id=?', (ts(), cid))
     conn.commit(); conn.close()
 
@@ -22521,6 +22466,31 @@ def candidate_journey(cid):
                      (cid, effective_company_id())).fetchone()
     if not c:
         conn.close(); return jsonify({'error': 'Not found'}), 404
+    # One person on several jobs: the journey shows all of them, each line says which.
+    from modules.one_person import records
+    from modules.access import can_see_candidate
+    from modules.freelancer import _is_freelancer
+    recs = [c]
+    if not _is_freelancer():
+        recs += [r for r in records(conn, c['owner_id'], cid) if r['id'] != cid and can_see_candidate(conn, r['id'])]
+    ev = []
+    for r in recs:
+        job = ''
+        if len(recs) > 1:
+            m = conn.execute('SELECT role, client, status FROM mandates WHERE id=?', (r['mandate_id'],)).fetchone()
+            job = '' if not m else 'Central Database' if m['status'] == 'central' else \
+                (m['role'] or 'Job') + (' — ' + m['client'] if m['client'] else '')
+        for e in _journey_events(conn, r):
+            ev.append(dict(e, job=job, here=(r['id'] == cid)))
+    conn.close()
+    ev = [x for x in ev if x['ts']]
+    ev.sort(key=lambda x: x['ts'], reverse=True)
+    return jsonify({'ok': True, 'events': ev})
+
+
+def _journey_events(conn, c):
+    """Every event of one candidate row (one job)."""
+    cid = c['id']
     ev = []
     def add(t, text, icon, color):
         if t:
@@ -22554,11 +22524,7 @@ def candidate_journey(cid):
         icon = {'tag': 'tag', 'call': 'phone', 'note': 'note', 'email': 'mail', 'edit': 'edit'}.get(e['event_type'], 'point')
         color = {'tag': 'gray', 'call': 'teal', 'note': 'blue', 'email': 'purple', 'edit': 'amber'}.get(e['event_type'], 'gray')
         add(e['created_at'], e['detail'], icon, color)
-    conn.close()
-
-    ev = [x for x in ev if x['ts']]
-    ev.sort(key=lambda x: x['ts'], reverse=True)
-    return jsonify({'ok': True, 'events': ev})
+    return ev
 
 
 @app.route('/api/candidates/<int:cid>')
@@ -22622,7 +22588,7 @@ def move_candidate(cid):
 @login_required
 def candidate_person(cid):
     """All the jobs this person is on, for the profile's "Jobs" strip."""
-    from modules.matching import person_records
+    from modules.matching import person_records, DEAD_STAGES
     try:
         from modules.access import can_see_candidate
     except ImportError:
@@ -22640,6 +22606,7 @@ def candidate_person(cid):
             out.append({'id': r['id'], 'mandate_id': r['mandate_id'], 'stage': r['stage'] or '',
                         'role': 'Central Database' if central else (r['role'] or ''), 'client': '' if central else (r['client'] or ''),
                         'central': central, 'job_status': r['m_status'] or '', 'current': r['id'] == cid,
+                        'closed': (r['stage'] or '').strip().lower() in DEAD_STAGES,
                         'updated_at': r['updated_at'] or ''})
         return jsonify({'ok': True, 'records': out, 'hidden': hidden})
     finally:
@@ -22708,6 +22675,11 @@ def _cv_file_shared(conn, fname, except_cid=None):
     n = conn.execute('SELECT COUNT(*) n FROM candidates WHERE cv_path=? AND id!=?', (fname, except_cid or 0)).fetchone()['n']
     if n:
         return True
+    try:
+        if conn.execute('SELECT 1 FROM candidate_old_cvs WHERE cv_path=? LIMIT 1', (fname,)).fetchone():
+            return True
+    except sqlite3.OperationalError:
+        pass
     try:
         return bool(conn.execute('SELECT 1 FROM submissions WHERE cv_path=? LIMIT 1', (fname,)).fetchone())
     except sqlite3.OperationalError:
@@ -22874,12 +22846,19 @@ def add_manual(mid):
     # Central Database". Resolved before the ownership check because the pool
     # is looked up from this tenant's own settings.
     to_central = (int(mid or 0) == 0)
+    _pool = get_or_create_central_mandate()
     if to_central:
-        mid = get_or_create_central_mandate()
+        mid = _pool
     stage = CENTRAL_STAGE if to_central else 'Screening'
     conn = get_db(); c = conn.cursor()
     if not to_central and not _tenant_owns_mandate(conn, mid):
         conn.close(); return jsonify({'error': 'Mandate not found'}), 404
+    got = _absorb_known(conn, d, mid, _pool, 'a manual entry', 'Manually added to pipeline')
+    if got:
+        from modules.one_person import say
+        conn.commit(); conn.close()
+        return jsonify({'ok': True, 'id': got['id'], 'mandate_id': got['mandate_id'], 'existing': True, 'status': got['how'],
+                        'central': to_central and got['how'] == 'here', 'message': say(got['how'])})
     c.execute(
         'INSERT INTO candidates (mandate_id,name,company,designation,experience,ctc_current,'
         'ctc_expected,notice_period,location,phone,email,career_summary,key_skills,'
@@ -22928,17 +22907,10 @@ def upload_cv(cid):
     fname = 'c' + str(cid) + '_' + datetime.datetime.now().strftime('%Y%m%d%H%M%S') + ext
     f.save(os.path.join(CV_DIR, fname))
     conn = get_db()
-    old = conn.execute('SELECT cv_path, copied_from, owner_id FROM candidates WHERE id=?', (cid,)).fetchone()
-    # The new CV is the person's CV on every job they are on (copies share the file).
-    _root = (int(old['copied_from'] or 0) or cid) if old else cid
-    if old:
-        conn.execute("UPDATE candidates SET cv_path=?, cv_original_name=?, updated_at=? WHERE owner_id=? AND id!=? "
-                     "AND (id=? OR copied_from=?) AND (COALESCE(cv_path,'')='' OR cv_path=?)",
-                     (fname, f.filename, ts(), old['owner_id'], cid, _root, _root, old['cv_path'] or ''))
-    conn.execute('UPDATE candidates SET cv_path=?,cv_original_name=?,updated_at=? WHERE id=?', (fname, f.filename, ts(), cid))
-    if old and old['cv_path'] and not _cv_file_shared(conn, old['cv_path'], cid):
-        op = os.path.join(CV_DIR, old['cv_path'])
-        if os.path.exists(op): os.remove(op)
+    # The new CV is the person's CV on every job they are on; the one it replaces
+    # is kept under "Old CVs".
+    from modules.one_person import store_cv
+    store_cv(conn, effective_company_id(), cid, fname, f.filename)
     conn.execute('INSERT INTO stage_history (candidate_id,from_stage,to_stage,note,created_at) VALUES (?,?,?,?,?)',
                  (cid, '', '', 'CV uploaded: ' + f.filename, ts()))
     conn.commit(); conn.close()
@@ -22956,6 +22928,9 @@ def _resolve_tenant_cv(conn, filename):
         return None                                   # escaped CV_DIR
     owns = conn.execute('SELECT 1 FROM candidates WHERE cv_path=? AND owner_id=? LIMIT 1',
                         (safe, effective_company_id())).fetchone()
+    if not owns:
+        from modules.one_person import is_old_cv
+        owns = is_old_cv(conn, safe, effective_company_id())
     return fp if owns else None
 
 
@@ -23487,6 +23462,8 @@ def delete_candidate(cid):
     if not r:
         conn.close(); return jsonify({'error': 'Not found'}), 404
     if r:
+        from modules.one_person import on_delete
+        on_delete(conn, effective_company_id(), cid)
         if r['cv_path'] and not _cv_file_shared(conn, r['cv_path'], cid):
             fp = os.path.join(CV_DIR, r['cv_path'])
             if os.path.exists(fp):
@@ -23669,6 +23646,14 @@ def parse_naukri_bulk():
     if not isinstance(parsed, list): return jsonify({'error': 'Could not parse response', 'raw': raw_resp[:300]}), 500
     return jsonify({'ok': True, 'candidates': parsed, 'count': len(parsed)})
 
+def _absorb_known(conn, d, mid, central_mid, source, note):
+    """A typed or pasted person we already know: update their one profile and put
+    them on this job. Skills / summary from a short paste never replace the CV's."""
+    from modules.one_person import absorb
+    return absorb(conn, effective_company_id(), dict(d, key_skills=skills_list(d.get('key_skills'))), mid, central_mid,
+                  source, note, keep=('key_skills', 'career_summary'))
+
+
 # ── Bulk Add Candidates ────────────────────────────────────────────────────────
 def _find_same_person(conn, company_id, phone, email):
     """This company's candidate rows with the same phone (last 10 digits) or e-mail."""
@@ -23694,6 +23679,7 @@ def bulk_add_candidates(mid):
     candidates = d.get('candidates', [])
     if not candidates: return jsonify({'error': 'No candidates provided'}), 400
 
+    _pool = get_or_create_central_mandate()
     conn = get_db(); c = conn.cursor()
     m = conn.execute('SELECT * FROM mandates WHERE id=? AND owner_id=?',
                      (mid, effective_company_id())).fetchone()
@@ -23701,18 +23687,24 @@ def bulk_add_candidates(mid):
 
     added = 0
     ids = []
-    # Same phone or e-mail already on THIS position -> not added again (Claude and
-    # paste-in lists used to create a second card). Known from another position ->
-    # added, linked to that person, and reported so the sourcer can check first.
+    # Already on THIS position -> no second card, their profile is updated. Known
+    # from another position or the pool -> the same profile shows here too, and it
+    # is reported so the sourcer can check first (modules/one_person.py).
     skipped, known = [], []
     for cand in candidates:
         name    = str(cand.get('name') or '').strip()
         company = str(cand.get('company') or '').strip()
         if not name: continue
-        same = _find_same_person(conn, m['owner_id'], cand.get('phone'), cand.get('email'))
-        here = next((s for s in same if s['mandate_id'] == mid), None)
-        if here:
-            skipped.append({'name': name, 'reason': 'Already on this position', 'candidate_id': here['id'], 'stage': here['stage']})
+        got = _absorb_known(conn, cand, mid, _pool, 'a pasted list', 'Bulk added to pipeline')
+        if got:
+            if got['how'] == 'here':
+                stg = conn.execute('SELECT stage FROM candidates WHERE id=?', (got['id'],)).fetchone()['stage']
+                skipped.append({'name': name, 'reason': 'Already on this position', 'candidate_id': got['id'], 'stage': stg})
+                continue
+            known.append({'name': name, 'candidate_id': got['id'],
+                          'also_on': len({r['mandate_id'] for r in got['also']}) or 1})
+            ids.append(got['id'])
+            added += 1
             continue
         c.execute(
             'INSERT INTO candidates (mandate_id,name,company,designation,experience,ctc_current,'
@@ -23727,9 +23719,7 @@ def bulk_add_candidates(mid):
         cid = c.lastrowid
         c.execute('INSERT INTO stage_history (candidate_id,from_stage,to_stage,note,created_at) VALUES (?,?,?,?,?)',
                   (cid, '', 'Screening', 'Bulk added to pipeline', ts()))
-        if same:
-            _link_to_known_person(conn, cid)
-            known.append({'name': name, 'candidate_id': cid, 'also_on': len({s['mandate_id'] for s in same})})
+        _link_to_known_person(conn, cid)
         ids.append(cid)
         added += 1
 
@@ -24807,6 +24797,11 @@ def central_db_add():
         return jsonify({'error': 'Name and Company required'}), 400
     tenant = effective_company_id()
     conn = get_db(); c = conn.cursor()
+    got = _absorb_known(conn, d, mid, mid, 'a manual entry', 'Added to Central Database')
+    if got:
+        from modules.one_person import say
+        conn.commit(); conn.close()
+        return jsonify({'ok': True, 'id': got['id'], 'existing': True, 'status': got['how'], 'message': say(got['how'])})
     c.execute(
         'INSERT INTO candidates (mandate_id,name,company,designation,experience,ctc_current,'
         'ctc_expected,notice_period,location,phone,email,career_summary,key_skills,'
@@ -24819,6 +24814,7 @@ def central_db_add():
     cid = c.lastrowid
     c.execute('INSERT INTO stage_history (candidate_id,from_stage,to_stage,note,created_at) VALUES (?,?,?,?,?)',
               (cid, '', 'Central DB', 'Added to Central Database', ts()))
+    _link_to_known_person(conn, cid)
     conn.commit(); conn.close()
     return jsonify({'ok': True, 'id': cid})
 
@@ -24830,11 +24826,14 @@ def central_db_bulk():
     tenant = effective_company_id()
     candidates = d.get('candidates', [])
     conn = get_db(); c = conn.cursor()
-    added = 0
+    added = updated = 0
     for cand in candidates:
         name = str(cand.get('name') or '').strip()
         company = str(cand.get('company') or '').strip()
         if not name: continue
+        if _absorb_known(conn, cand, mid, mid, 'a pasted list', 'Bulk added'):
+            updated += 1
+            continue
         c.execute(
             'INSERT INTO candidates (mandate_id,name,company,designation,experience,ctc_current,'
             'ctc_expected,notice_period,location,phone,email,career_summary,key_skills,'
@@ -24848,9 +24847,10 @@ def central_db_bulk():
         cid = c.lastrowid
         c.execute('INSERT INTO stage_history (candidate_id,from_stage,to_stage,note,created_at) VALUES (?,?,?,?,?)',
                   (cid, '', 'Central DB', 'Bulk added', ts()))
+        _link_to_known_person(conn, cid)
         added += 1
     conn.commit(); conn.close()
-    return jsonify({'ok': True, 'added': added})
+    return jsonify({'ok': True, 'added': added, 'updated': updated})
 
 
 
@@ -25223,9 +25223,9 @@ def add_submission_to_pipeline(sid):
         else:
             how, new_id = place_in_job(conn, src, mid, 'Applied again through the application form')
         if sub['cv_path']:
-            # their newest CV, if the profile has none yet
-            conn.execute("UPDATE candidates SET cv_path=?, cv_original_name=? WHERE id=? AND COALESCE(cv_path,'')=''",
-                         (sub['cv_path'], sub['cv_original_name'], new_id))
+            # their newest CV, on every job; the older one is kept under "Old CVs"
+            from modules.one_person import store_cv
+            store_cv(conn, effective_company_id(), new_id, sub['cv_path'], sub['cv_original_name'])
         conn.execute('UPDATE submissions SET status=? WHERE id=?', ('added_to_pipeline', sid))
         conn.commit(); conn.close()
         return jsonify({'ok': True, 'candidate_id': new_id, 'mandate_id': (src['mandate_id'] if to_central else mid),

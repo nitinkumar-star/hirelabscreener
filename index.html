@@ -3749,7 +3749,44 @@ async function requestUpdate(cid){
 // ── One person, several jobs (Phase D) ────────────────────────────────────
 // The profile shows every job this person is on; each job keeps its own stage.
 window._cpPerson={};
+// "Is this the same person?" - a likely match the system was not sure enough to join.
+async function cpLoadSame(cid){
+  var strip=document.getElementById('cp-person-'+cid); if(!strip) return;
+  var old=document.getElementById('cp-same-'+cid); if(old) old.remove();
+  var r=await req('GET','/candidates/'+cid+'/same-person');
+  if(!r||!r.ok||!(r.checks||[]).length || !document.body.contains(strip)) return;
+  var why={phone:'same phone number, different name',email:'same e-mail, different name',name_company:'same name and company'};
+  var box=document.createElement('div'); box.id='cp-same-'+cid;
+  box.innerHTML=r.checks.map(function(k){
+    return '<div class="w2-tt-note tc-dup" style="margin:8px 0"><span><b>Is this the same person?</b> '
+      +'<a href="#" onclick="event.preventDefault();openCandidateInNewTab('+k.id+','+(k.mandate_id||'null')+')">'+esc(k.name)+'</a>'
+      +([k.designation,k.company].filter(Boolean).length?' &middot; '+esc([k.designation,k.company].filter(Boolean).join(', ')):'')
+      +(k.job?' &middot; '+esc(k.job):'')+' ('+(why[k.reason]||'')+')</span>'
+      +'<span style="display:flex;gap:6px"><button class="w1-btn pri" onclick="cpSameAnswer('+cid+','+k.id+',true,this)">Same person</button>'
+      +'<button class="w1-btn" onclick="cpSameAnswer('+cid+','+k.id+',false,this)">Different</button></span></div>';
+  }).join('');
+  strip.parentNode.insertBefore(box, strip.nextSibling);
+}
+async function cpSameAnswer(cid, other, same, btn){
+  if(same && !confirm('Join these two profiles into one? Both jobs, notes and journeys are kept.')) return;
+  btn.disabled=true;
+  var r=await req('POST','/candidates/'+cid+'/same-person',{other_id:other,same:same});
+  if(!r||!r.ok){ btn.disabled=false; toast('ERR',esc((r&&r.error)||'Could not save')); return; }
+  toast('OK', same?'Joined into one profile':'Kept as two people');
+  if(same){ var d=await req('GET','/candidates/'+cid); renderProfileDetail(d); } else cpLoadSame(cid);
+}
+async function cpOldCvs(cid, btn){
+  var box=document.getElementById('cp-oldcv-'+cid); if(!box) return;
+  if(box.innerHTML){ box.innerHTML=''; btn.setAttribute('aria-expanded','false'); return; }
+  btn.setAttribute('aria-expanded','true');
+  var r=await req('GET','/candidates/'+cid+'/old-cvs');
+  var l=(r&&r.cvs)||[];
+  box.innerHTML='<div style="border:1px solid var(--border,#E4E7EC);border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12px">'
+    +(!r||!r.ok?'Could not load the old CVs.':!l.length?'No old CVs. When a newer CV comes in, the previous one is kept here.'
+      :l.map(function(x){ return '<div style="padding:3px 0"><a href="'+API+'/cv/'+encodeURIComponent(x.cv_path)+'" target="_blank">'+esc(x.cv_original_name||'CV')+'</a> <span style="color:var(--muted)">replaced '+esc(String(x.replaced_at||'').slice(0,10))+'</span></div>'; }).join(''))+'</div>';
+}
 async function cpLoadPerson(cid){
+  cpLoadSame(cid);
   var box=document.getElementById('cp-person-'+cid); if(!box) return;
   var r=await req('GET','/candidates/'+cid+'/person');
   if(!r||!r.ok){ box.innerHTML=''; return; }
@@ -3762,7 +3799,9 @@ async function cpLoadPerson(cid){
       return x.current?'<span class="pd-chip on" aria-current="true" title="You are looking at this job">'+lbl+'</span>'
         :'<button type="button" class="pd-chip" title="Open their record on '+esc(x.role||'')+(x.client?' — '+esc(x.client):'')+'" onclick="openProfileById('+x.id+','+(x.central?'null':(x.mandate_id||'null'))+')">'+lbl+'</button>';
     }).join('')
-    +(r.hidden?'<span class="pd-chip ghost" title="Jobs you are not assigned to">+'+r.hidden+' other</span>':'');
+    +(r.hidden?'<span class="pd-chip ghost" title="Jobs you are not assigned to">+'+r.hidden+' other</span>':'')
+    +recs.filter(function(x){ return x.closed && !x.current; }).map(function(x){
+      return '<div style="flex-basis:100%;font-size:12.5px;color:#B42318">Earlier result: <b>'+esc(stageLabel(x.stage))+'</b> on '+esc(x.role||'another job')+(x.client?' — '+esc(x.client):'')+'</div>'; }).join('');
 }
 function cpAddToJob(cid){
   var on={}; ((window._cpPerson[cid]||{}).records||[]).forEach(function(x){ on[x.mandate_id]=1; });
@@ -8321,7 +8360,8 @@ function renderProfileDetail(c){
   // CV
   var cvCard='<div class="cp-card2"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px"><div class="cp-lbl2" style="margin:0">CV / Resume</div><div style="margin-left:auto;display:flex;gap:7px;flex-wrap:wrap">';
   if(hasCv){ cvCard+='<a href="'+API+'/cv/'+c.cv_path+'" target="_blank" class="btn btn-o" style="font-size:10px;text-decoration:none">&#8595; Download</a><button class="btn btn-r" style="font-size:10px" onclick="deleteCV('+c.id+')">&#10005; Remove</button>'; }
-  cvCard+='<label class="btn btn-g" style="cursor:pointer;font-size:10px">&#128206; '+(hasCv?'Replace':'Upload')+'<input type="file" accept=".pdf,.doc,.docx,.rtf" style="display:none" onchange="uploadCV('+c.id+',this)"></label></div></div>';
+  cvCard+='<button class="btn btn-o" style="font-size:10px" aria-expanded="false" onclick="cpOldCvs('+c.id+',this)">Old CVs</button>';
+  cvCard+='<label class="btn btn-g" style="cursor:pointer;font-size:10px">&#128206; '+(hasCv?'Replace':'Upload')+'<input type="file" accept=".pdf,.doc,.docx,.rtf" style="display:none" onchange="uploadCV('+c.id+',this)"></label></div></div><div id="cp-oldcv-'+c.id+'"></div>';
   if(hasCv){ var cvLower=(c.cv_path||'').toLowerCase(); var isPdf=cvLower.endsWith('.pdf'); var isDocx=cvLower.endsWith('.docx')||cvLower.endsWith('.doc')||cvLower.endsWith('.rtf');
     if(isPdf||isDocx){ var viewSrc=isPdf?(API+'/cv/'+c.cv_path):(API+'/cv-view/'+c.cv_path); cvCard+='<div style="border:0.5px solid #e8e8e8;border-radius:8px;overflow:hidden"><iframe src="'+viewSrc+'" width="100%" height="720" style="display:block;border:none;background:#fff"></iframe></div>'; }
     else{ cvCard+='<div style="background:#f9f9f9;border-radius:6px;padding:20px;text-align:center"><a href="'+API+'/cv/'+c.cv_path+'" class="btn btn-g" style="text-decoration:none">&#8595; Download to View</a></div>'; }
@@ -9299,7 +9339,7 @@ function _w1PaintJourney(cid){
     html+='<div class="w1-je"><span class="w1-jdot" style="background:'+col+'22;border-color:'+col+'"></span>'
       +'<div class="t'+(long?' clamp':'')+'">'+_journeyIcon(e.icon)+' '+esc(e.text)+'</div>'
       +(long?'<button type="button" class="w1-more" onclick="var t=this.previousElementSibling;t.classList.toggle(\'clamp\');this.textContent=t.classList.contains(\'clamp\')?\'Show full\':\'Show less\'">Show full</button>':'')
-      +'<div class="w">'+_journeyTime(e.ts)+'</div></div>';
+      +'<div class="w">'+_journeyTime(e.ts)+(e.job?' &middot; '+esc(e.job)+(e.here?' (this job)':''):'')+'</div></div>';
   });
   if(lastDate!=='') html+='</div>';
   box.innerHTML=html;
@@ -11967,7 +12007,7 @@ async function addCandidateManual(){
       window._acResumeFile=null;
     }
     closeModal('modal-add-candidate');
-    toast('✅',name+(toCentral?' saved to Central Database':' added to Screening')+cvNote);
+    toast('✅',r.existing?esc(name)+': '+esc(r.message):name+(toCentral?' saved to Central Database':' added to Screening')+cvNote);
     if(!toCentral) renderPipeline(document.getElementById('content'));
   }
   else toast('&#9888;&#65039;',r.error||'Add failed');
@@ -12170,7 +12210,7 @@ async function loadJourneyBody(cid){
     html+='<div style="position:relative;margin-bottom:13px">'
       +'<span style="position:absolute;left:-21px;top:1px;width:13px;height:13px;border-radius:50%;background:'+col+'22;border:2px solid '+col+'"></span>'
       +'<div style="font-size:12.5px;color:var(--ink);line-height:1.35">'+_journeyIcon(e.icon)+' '+esc(e.text)+'</div>'
-      +'<div style="font-size:11px;color:var(--muted);margin-top:1px">'+_journeyTime(e.ts)+'</div>'
+      +'<div style="font-size:11px;color:var(--muted);margin-top:1px">'+_journeyTime(e.ts)+(e.job?' &middot; '+esc(e.job)+(e.here?' (this job)':''):'')+'</div>'
       +'</div>';
   });
   if(lastDate!=='') html+='</div>';
@@ -13765,7 +13805,7 @@ async function addBulkCandidates() {
 
   if (r.ok) {
     closeModal('modal-add-candidate');
-    toast('✅', r.added + ' candidates added to Screening stage' + ((r.skipped || []).length ? ' · ' + r.skipped.length + ' already on this position' : ''));
+    toast('✅', r.added + ' candidates added to Screening stage' + ((r.skipped || []).length ? ' · ' + r.skipped.length + ' already on this position' : '') + ((r.already_known || []).length ? ' · ' + r.already_known.length + ' known before, same profile used' : ''));
     renderPipeline(document.getElementById('content'));
     // Reset
     _bulkCandidates = [];
@@ -14875,7 +14915,7 @@ async function saveCDBSingle() {
     key_skills: skills
   });
   if (r.ok) {
-    toast('OK', name + ' added to Central Database');
+    toast('OK', r.existing ? esc(name) + ': ' + esc(r.message) : name + ' added to Central Database');
     clearCDBSingleForm();
   } else {
     toast('ERR', r.error || 'Add failed');
@@ -14957,7 +14997,7 @@ async function saveCDBBulk() {
   if (!selected.length) { toast('ERR', 'Select at least one'); return; }
   var r = await req('POST', '/central-db/bulk', {candidates: selected});
   if (r.ok) {
-    toast('OK', r.added + ' candidates added to Central Database');
+    toast('OK', r.added + ' candidates added to Central Database' + (r.updated ? ' · ' + r.updated + ' already known, profile updated' : ''));
     renderCDBBulk();
     _cdbBulkCandidates = [];
   } else {
@@ -15070,7 +15110,7 @@ async function saveCDBResume() {
     key_skills: skills
   });
   if (r.ok) {
-    toast('OK', name + ' added to Central Database');
+    toast('OK', r.existing ? esc(name) + ': ' + esc(r.message) : name + ' added to Central Database');
     document.getElementById('cdb-res-fields').style.display = 'none';
     document.getElementById('cdb-res-status').style.display = 'none';
     document.getElementById('cdb-res-icon').textContent = String.fromCharCode(128196);
@@ -15201,7 +15241,7 @@ async function processResumeQueue() {
       });
       if (ar.ok) {
         added++;
-        if (stat) { stat.textContent = 'Added'; stat.style.color = '#1D9E75'; }
+        if (stat) { stat.textContent = ar.existing ? 'Updated' : 'Added'; stat.style.color = '#1D9E75'; }
       } else {
         if (stat) { stat.textContent = 'Add failed'; stat.style.color = '#E24B4A'; }
       }
@@ -15310,7 +15350,7 @@ async function processCDBResumeQueue() {
         location: d.location || '', career_summary: d.career_summary || '',
         key_skills: d.key_skills || []
       });
-      if (ar.ok) { added++; if (stat) { stat.textContent = 'Added'; stat.style.color = '#1D9E75'; } }
+      if (ar.ok) { added++; if (stat) { stat.textContent = ar.existing ? 'Updated' : 'Added'; stat.style.color = '#1D9E75'; } }
       else { if (stat) { stat.textContent = 'Failed'; stat.style.color = '#E24B4A'; } }
     } catch(e) { if (stat) { stat.textContent = 'Error'; stat.style.color = '#E24B4A'; } }
   }
@@ -18096,7 +18136,8 @@ async function _tcUpOne(it, extra){
   it.st='run'; it.msg='Reading the CV…'; it.html=''; _tcUpPaint();
   var r=await reqFile('/talent/upload-cv', fd);
   if(r && r.ok){ it.st='ok'; it.id=r.id; it.mid=r.mandate_id;
-    it.html='Added <b>'+esc(r.name)+'</b>'+(r.designation||r.company?' &middot; '+esc([r.designation,r.company].filter(Boolean).join(' · ')):'')+' to '+(r.central?'Central Database':'the job')+' with the CV attached'+(r.note?'<br><span style="color:#b54708">'+esc(r.note)+'</span>':''); }
+    if(r.existing) it.html='<b>'+esc(r.name)+'</b>: '+esc(r.message)+' The newest CV is now on their profile, the old one is kept.';
+    else it.html='Added <b>'+esc(r.name)+'</b>'+(r.designation||r.company?' &middot; '+esc([r.designation,r.company].filter(Boolean).join(' · ')):'')+' to '+(r.central?'Central Database':'the job')+' with the CV attached'+(r.note?'<br><span style="color:#b54708">'+esc(r.note)+'</span>':''); }
   else if(r && r.duplicate){ it.st='dup'; it.dup=r.duplicate; it.html='<b>'+esc(r.duplicate.name||'')+'</b> is already in your database. Nothing was added.'; }
   else if(r && r.need){ it.st='need'; it.guess=r.guess||{}; it.msg=(r.error||'Name not found')+' Type the name to save it.'; }
   else { it.st='bad'; it.msg=(r&&r.error)||'Upload failed'; }

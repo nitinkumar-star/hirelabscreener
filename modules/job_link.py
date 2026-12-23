@@ -145,9 +145,9 @@ def on_submission(sub_id, owner, mid, k, src=''):
                 how, cid = place_in_job(conn, load_src(conn, owner, ex['id']), mid, note)
                 cid = cid or ex['id']
                 if sub['cv_path']:
-                    # their newest CV, on every record of the person that has none yet
-                    conn.execute("UPDATE candidates SET cv_path=?, cv_original_name=?, updated_at=? "
-                                 "WHERE id=? AND owner_id=?", (sub['cv_path'], sub['cv_original_name'], ts(), cid, owner))
+                    # their newest CV, on every job; the older one is kept under "Old CVs"
+                    from modules.one_person import store_cv
+                    store_cv(conn, owner, cid, sub['cv_path'], sub['cv_original_name'])
                 status = 'existing'
             else:
                 cur = conn.execute(

@@ -101,10 +101,16 @@ def test_upload_to_job_and_duplicate_and_missing_name(srv):
     people['PRIYA-CV'] = {'name': 'Priya N', 'company': 'L&T', 'email': 'priya@x.com'}
     r = up(cl, 'PRIYA-CV ' + 'x' * 40, mandate_id=str(ids['mid_a']))
     assert r.status_code == 200 and r.get_json()['mandate_id'] == ids['mid_a'] and not r.get_json()['central']
-    # same person again (same phone as Rahul, different e-mail) -> not added twice
+    # same person again (same phone as Rahul, different e-mail) -> the one profile is updated
     people['RAHUL-2'] = {'name': 'Rahul S', 'company': 'TCS', 'email': 'other@x.com', 'phone': '+91 9876543210'}
     r = up(cl, 'RAHUL-2 ' + 'x' * 40)
-    assert r.status_code == 409 and r.get_json()['duplicate']['name'] == 'Rahul Sharma'
+    d = r.get_json()
+    assert r.status_code == 200 and d['existing'] and d['status'] == 'here'
+    conn = server.get_db()
+    got = conn.execute("SELECT id, name, email, cv_path FROM candidates WHERE owner_id=? AND phone LIKE '%43210'", (ids['A'],)).fetchall()
+    old = conn.execute('SELECT COUNT(*) FROM candidate_old_cvs WHERE candidate_id=?', (d['id'],)).fetchone()[0]
+    conn.close()
+    assert [(g['id'], g['name'], g['email']) for g in got] == [(d['id'], 'Rahul Sharma', 'other@x.com')] and old == 1
     # name not readable -> 422 with a guess from the file name; then saved with the typed name
     r = up(cl, 'UNKNOWN ' + 'x' * 40, 'Amit_Verma_Resume (1).docx')
     assert r.status_code == 422 and r.get_json()['guess']['name'] == 'Amit Verma'

@@ -8,7 +8,7 @@ job to be open. This endpoint takes one CV file and does the whole job:
   POST /api/talent/upload-cv   multipart: cv, mandate_id (0/empty = Central Database),
                                name?, company? (only when the AI could not read them)
     -> {ok, id, mandate_id, name, central}                    candidate created, CV attached
-    -> {ok:false, duplicate:{id, mandate_id, name}}  409      same e-mail / phone already in the database
+    -> {ok, existing:true, status, message, ...}              already in the database: profile + CV updated, no copy
     -> {ok:false, need:['name'], guess:{...}}       422       could not read the name: ask the recruiter
 
 The page uploads files one by one (each needs an AI read of ~5-10 s), so a
@@ -46,11 +46,6 @@ def _s(v, n=300):
     return '' if v.strip().lower() in ('null', 'none', 'n/a') else v.strip()[:n]
 
 
-def _phone10(p):
-    d = re.sub(r'\D', '', str(p or ''))
-    return d[-10:] if len(d) >= 10 else ''
-
-
 def _guess_name(filename):
     """'Rahul_Sharma_CV (2).pdf' -> 'Rahul Sharma' (a hint only, never saved unasked)."""
     base = os.path.splitext(os.path.basename(filename or ''))[0]
@@ -59,22 +54,6 @@ def _guess_name(filename):
     base = re.sub(r'(?i)\b(cv|resume|curriculum|vitae|profile|updated|latest|final|naukri|copy)\b', ' ', base)
     words = [w for w in base.split() if len(w) > 1][:3]
     return ' '.join(w.capitalize() for w in words)
-
-
-def _find_person(conn, oid, email, phone):
-    em = (email or '').strip().lower()
-    if em:
-        r = conn.execute("SELECT id, mandate_id, name FROM candidates WHERE owner_id=? "
-                         "AND LOWER(TRIM(COALESCE(email,'')))=? ORDER BY id LIMIT 1", (oid, em)).fetchone()
-        if r:
-            return r
-    ph = _phone10(phone)
-    if ph:
-        for r in conn.execute("SELECT id, mandate_id, name, phone FROM candidates WHERE owner_id=? "
-                              "AND COALESCE(phone,'') LIKE ? ORDER BY id", (oid, '%' + ph[-4:] + '%')):
-            if _phone10(r['phone']) == ph:
-                return r
-    return None
 
 
 def _may_add_to(conn, mid):
@@ -149,19 +128,30 @@ def upload_cv():
         return jsonify({'ok': False, 'need': ['name'], 'error': note or 'The name could not be read from this CV.',
                         'guess': {'name': _guess_name(f.filename), 'company': company}}), 422
 
+    from modules import one_person as op
+    pool = core.get_or_create_central_mandate()          # before any write: it opens its own connection
     conn = get_db()
     try:
-        # 2) already in the database? Never make a second copy of the person.
-        dup = _find_person(conn, oid, email, phone)
-        if dup:
-            return jsonify({'ok': False, 'duplicate': {'id': dup['id'], 'mandate_id': dup['mandate_id'],
-                                                       'name': dup['name']},
-                            'error': f'{dup["name"]} is already in your database.'}), 409
+        # 2) already in the database? Never a second copy: this CV updates the one
+        #    profile (the older CV is kept) and puts them on the chosen job too.
+        got = op.absorb(conn, oid, dict(parsed, name=name, company=company, email=email, phone=phone),
+                        mid or pool, pool, 'a newer CV', 'Added from an uploaded CV: ' + f.filename[:120])
+        if got:
+            fname = 'c%s_%s%s' % (got['id'], datetime.datetime.now().strftime('%Y%m%d%H%M%S%f'), ext)
+            with open(os.path.join(core.CV_DIR, fname), 'wb') as fh:
+                fh.write(data)
+            op.store_cv(conn, oid, got['id'], fname, f.filename[:200])
+            conn.execute('INSERT INTO stage_history (candidate_id,from_stage,to_stage,note,created_at) VALUES (?,?,?,?,?)',
+                         (got['id'], '', '', 'CV uploaded: ' + f.filename[:120], ts()))
+            conn.commit()
+            return jsonify({'ok': True, 'id': got['id'], 'mandate_id': got['mandate_id'], 'name': name, 'company': company,
+                            'existing': True, 'status': got['how'], 'message': op.say(got['how']),
+                            'central': got['mandate_id'] == pool, 'note': note, 'read': bool(parsed)})
 
         # 3) create the candidate (same columns as "+ Add candidate")
         to_central = not mid
         if to_central:
-            mid = core.get_or_create_central_mandate()
+            mid = pool
         stage = core.CENTRAL_STAGE if to_central else 'Screening'
         skills = parsed.get('key_skills') if isinstance(parsed.get('key_skills'), list) else []
         sec = parsed.get('secondary_skills') if isinstance(parsed.get('secondary_skills'), list) else []

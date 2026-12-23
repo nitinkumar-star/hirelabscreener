@@ -92,6 +92,7 @@ _MODULE_NAMES = [
     'skill_engine',    # Skill Engine phase 1: skill dictionary + job skill spec + candidate skill depth
     'call_desk',       # Call Desk: owner / sourcer / caller per position, calls with deadlines, handover (/call-desk)
     'wa_desk',         # WhatsApp Desk: number per caller, inbox, templates, STOP (/wa-inbox); needs wa_agent + call_desk before it
+    'one_person',      # One person = one profile + one CV: update known people, keep old CVs, "same person?"
     'memory',          # Memory: shared business notes for the team + Claude (/api/memory, context briefing)
 ]
 
