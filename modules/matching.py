@@ -45,6 +45,7 @@ PROFILE_COLS = (
     'key_skills', 'secondary_skills', 'career_summary', 'industry_background', 'is_mnc',
     'key_skill_tags', 'domain_tags', 'product_handles', 'function_tags',
     'cv_path', 'cv_original_name', 'linkedin_url', 'ai_insight_cv', 'source_channel', 'referrer_name',
+    'gender', 'naukri_ref', 'geography_tags', 'yearly_target', 'team_direct', 'team_indirect',
     'do_not_email', 'unsub_at', 'sourced_by', 'sourced_at', 'experience_intelligence', 'xp_derived_at',
     # the vector is about the PERSON, so it stays valid in the new job
     'embedding', 'embedding_text', 'embedded_at', 'embedding_model', 'embedding_version',

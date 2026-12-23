@@ -937,6 +937,7 @@ def _create_candidate_for_node(conn, tenant, node, mid, is_central):
                       (node['org_company_id'],)).fetchone()
     cols = _cand_cols(conn)
     now = ts()
+    central_mandate_id_ = central_mandate_id()          # before any write: it may open its own connection
     cur = conn.cursor()
     fields = {
         'mandate_id': mid, 'name': node['name'], 'company': co['name'] if co else '',
@@ -953,6 +954,19 @@ def _create_candidate_for_node(conn, tenant, node, mid, is_central):
         fields['general_comments'] = ('Sourced from Org Map. ' + (node['notes'] or '')).strip()
     if 'source_channel' in cols:
         fields['source_channel'] = 'orgmap'
+    # Already a candidate (same LinkedIn, e-mail or phone)? Use that one profile.
+    from modules.one_person import absorb, after_insert
+    got = absorb(conn, tenant, {'name': node['name'], 'email': node['email'], 'phone': node['phone'],
+                                'linkedin_url': node['linkedin'], 'designation': node['title'], 'location': node['city'],
+                                'company': co['name'] if co else ''},
+                 mid, central_mandate_id_, 'the Org Map', 'Added from Org Map', mode='fill')
+    if got:
+        cur.execute('''INSERT OR IGNORE INTO org_person_links
+            (company_id, org_person_id, candidate_id, link_source, linked_by, linked_at)
+            VALUES (?,?,?,'created_from_map',?,?)''', (tenant, node['id'], got['id'], real_user_id() or 0, now))
+        if (node['status'] or 'none') == 'none':
+            cur.execute('UPDATE org_people SET status="contacted", updated_at=? WHERE id=?', (now, node['id']))
+        return got['id']
     keys = [k for k in fields if k in cols or k == 'mandate_id']
     cur.execute('INSERT INTO candidates ({}) VALUES ({})'.format(
         ','.join(keys), ','.join('?' * len(keys))),
@@ -973,6 +987,7 @@ def _create_candidate_for_node(conn, tenant, node, mid, is_central):
     if (node['status'] or 'none') == 'none':
         cur.execute('UPDATE org_people SET status="contacted", updated_at=? WHERE id=?',
                     (now, node['id']))
+    after_insert(conn, cid)
     return cid
 
 

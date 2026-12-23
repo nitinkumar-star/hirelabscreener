@@ -315,7 +315,7 @@ ARTICLES = [
         'steps': [
             'In **Talent**, choose **Upload CVs**, pick the Central Database or a job, and drop the files.',
             'Each CV is read by AI (name, company, CTC …) and stored with the candidate.',
-            'If the same e-mail or phone is already there, HireLab tells you instead of creating a duplicate.',
+            'If the person is already there, their one profile and CV are updated instead of creating a duplicate; the older CV stays under **Old CVs**.',
             'If the AI cannot read the name, you are asked for it.',
         ],
         'tips': [

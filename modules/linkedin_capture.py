@@ -13,7 +13,7 @@ Routes (JSON, under /api/assistant/linkedin, logged-in session):
                   public_url, and who is already in HireLab (candidate / BD)
   POST /save   {target: 'candidate'|'bd', url, fields, mandate_id?, email?, phone?}
                candidate -> Central Database (or a chosen job), source LinkedIn,
-                            linkedin_url saved; same LinkedIn URL = update, never a duplicate
+                            linkedin_url saved; a known person is updated, never duplicated
                bd        -> BD workspace person; the company is found or created
                             as a prospect (details can be filled later)
 
@@ -179,8 +179,9 @@ def _summary(f):
 def _save_candidate(conn, core, f, url, mid_raw, email, phone):
     oid = effective_company_id()
     to_central = str(mid_raw or 'central').strip().lower() in ('', 'central')
+    pool = core.get_or_create_central_mandate()          # before any write: it opens its own connection
     if to_central:
-        mid = core.get_or_create_central_mandate()
+        mid = pool
     else:
         try:
             mid = int(mid_raw)
@@ -197,26 +198,21 @@ def _save_candidate(conn, core, f, url, mid_raw, email, phone):
             pass
     skills = json.dumps(f.get('key_skills') or [])
     summary = _summary(f)
-    slug = _slug(url)
-    like = '%linkedin.com/in/' + slug + '%'
-    # same LinkedIn profile already in this job / the pool → update it (stage & journey untouched)
-    ex = conn.execute("SELECT * FROM candidates WHERE mandate_id=? AND owner_id=? AND LOWER(COALESCE(linkedin_url,'')) LIKE ? "
-                      "ORDER BY id DESC LIMIT 1", (mid, oid, like)).fetchone() if slug else None
-    if not ex and email:
-        ex = conn.execute('SELECT * FROM candidates WHERE mandate_id=? AND owner_id=? AND LOWER(email)=LOWER(?) LIMIT 1',
-                          (mid, oid, email)).fetchone()
     now = ts()
-    if ex:
-        conn.execute('UPDATE candidates SET name=?, company=?, designation=?, experience=COALESCE(NULLIF(?,0),experience), '
-                     'location=COALESCE(NULLIF(?,\'\'),location), linkedin_url=?, key_skills=CASE WHEN ?=\'[]\' THEN key_skills ELSE ? END, '
-                     'career_summary=COALESCE(NULLIF(?,\'\'),career_summary), email=COALESCE(NULLIF(email,\'\'),?), '
-                     'phone=COALESCE(NULLIF(phone,\'\'),?), updated_at=? WHERE id=?',
-                     (f['name'] or ex['name'], f['company'], f['designation'], f['experience'], f['location'], url,
-                      skills, skills, summary, email, phone, now, ex['id']))
-        if f.get('work_history'):
-            core._save_wh_for(conn, ex['id'], f['work_history'])
+    # Known person (LinkedIn link, e-mail or phone, on any job or in the pool): only the
+    # current company / title / location and new jobs come from LinkedIn. Their CV, contact
+    # details, CTC, skills and notes stay (modules/one_person.py).
+    from modules import one_person as op
+    got = op.absorb(conn, oid, {'name': f['name'], 'company': f['company'], 'designation': f['designation'],
+                                'experience': f['experience'], 'location': f['location'], 'linkedin_url': url,
+                                'key_skills': f.get('key_skills'), 'career_summary': summary, 'email': email,
+                                'phone': phone, 'work_history': f.get('work_history')},
+                    mid, pool, 'LinkedIn', 'Captured from LinkedIn', mode='linkedin')
+    if got:
         conn.commit()
-        return {'action': 'updated', 'candidate_id': ex['id'], 'mandate_id': mid, 'central': to_central}, None
+        return {'action': 'updated' if got['how'] in ('here', 'kept') else 'added', 'candidate_id': got['id'],
+                'mandate_id': got['mandate_id'], 'central': got['mandate_id'] == pool, 'existing': True,
+                'message': op.say(got['how'], op.visible_jobs(conn, got['also']))}, None
     stage = core.CENTRAL_STAGE if to_central else 'Screening'
     cur = conn.execute('INSERT INTO candidates (mandate_id,name,company,designation,experience,location,phone,email,'
                        'career_summary,key_skills,screening_decision,ai_reasoning,stage,created_at,updated_at) '
