@@ -228,9 +228,63 @@ input,select,textarea{font-family:inherit}
 .drawer:not(.open){box-shadow:none !important}
 .drawer.open{box-shadow:-12px 0 30px rgba(15,23,42,.12) !important}
 .overlay{background:rgba(15,23,42,.35) !important}
+/* ════ OVERVIEW (Dec 2026): one block per team, so a whole company fits one screen.
+   It lies over the chart, which keeps rendering underneath (exports and fit still work). ════ */
+.viewseg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;flex-shrink:0;background:var(--ink-850)}
+.viewseg button{padding:7px 12px;font-size:12.5px;font-weight:600;color:var(--dim)}
+.viewseg button.on{background:var(--emerald);color:#fff}
+.overview{position:absolute;inset:0;z-index:30;overflow:auto;background:var(--ink-900);padding:14px 20px 28px;display:none;font-size:13px;line-height:1.4}
+body.v-overview .overview{display:block}
+body.v-overview .body{grid-template-columns:1fr}
+body.v-overview .sidebar{display:none}
+.overview button:focus-visible,.viewseg button:focus-visible{outline:2px solid var(--emerald);outline-offset:-2px}
+.ov-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.ov-crumb{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;color:var(--mute)}
+.ov-crumb button{padding:2px 4px;border-radius:4px;color:var(--mute)}
+.ov-crumb button.nav{color:var(--emerald);font-weight:600}
+.ov-crumb button:hover{text-decoration:underline}
+.ov-crumb strong{padding:2px 4px;color:var(--text)}
+.ov-top .btn{padding:4px 10px;font-size:12px}
+.ov-top .viewseg{margin-left:auto}
+.ov-sum{display:flex;flex-wrap:wrap;align-items:center;gap:6px 24px;margin:8px 0 10px;color:var(--dim)}
+.ov-sum b{font-size:20px;color:var(--text);margin-right:5px;font-variant-numeric:tabular-nums}
+.ov-bar{display:flex;gap:2px;height:8px;border-radius:4px;overflow:hidden;background:var(--ink-650)}
+.ov-bar i{display:block;min-width:3px}
+.ov-sum .ov-bar{flex:1 1 240px;height:12px}
+.ov-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-bottom:11px;color:var(--dim)}
+.ov-ctl label{display:flex;align-items:center;gap:6px}
+.ov-ctl select{padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--ink-850);color:var(--text)}
+.ov-leg{display:flex;flex-wrap:wrap;gap:4px 13px;margin-left:auto}
+.ov-leg i,.ov-p i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;flex:none}
+.ov-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(214px,1fr));gap:9px}
+.ov-b{text-align:left;background:var(--ink-850);border:1px solid var(--line);border-radius:10px;padding:9px 12px 8px;min-width:0}
+.ov-b:hover{border-color:var(--emerald);box-shadow:0 3px 12px rgba(15,23,42,.08)}
+.ov-h{display:flex;gap:8px;justify-content:space-between;align-items:baseline}
+.ov-h b{font-size:14px;font-weight:600}
+.ov-h span{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+.ov-el{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ov-s{color:var(--mute);font-size:12px;margin-bottom:7px}
+.ov-f{display:flex;justify-content:space-between;gap:6px;margin-top:6px;font-size:12px;color:var(--dim);white-space:nowrap}
+.ov-f .tg,.ov-p .tg{color:#b45309;font-weight:600}
+.ov-f .gap{color:#b42318;font-weight:600}
+.ov-h2{font-size:14px;margin:18px 0 8px}
+.ov-ppl{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:0 14px;background:var(--ink-850);border:1px solid var(--line);border-radius:10px;padding:6px 8px}
+.ov-p{display:flex;align-items:center;gap:4px;padding:6px;min-width:0;border-radius:6px;text-align:left}
+.ov-p:hover{background:var(--ink-650)}
+.ov-p .n{max-width:60%}
+.ov-p .m{color:var(--mute);font-size:12px;flex:1}
+.ov-empty{padding:30px;text-align:center;color:var(--dim);background:var(--ink-850);border:1px solid var(--line);border-radius:10px}
+#ovTip{position:fixed;pointer-events:none;background:#0f172a;color:#fff;padding:8px 11px;border-radius:8px;font-size:12px;line-height:1.45;display:none;z-index:80;white-space:pre-line}
+@media(max-width:860px){
+  .app{grid-template-rows:auto 1fr}
+  .topbar{flex-wrap:wrap;gap:8px;padding:8px 12px}
+  .searchbox{display:flex;order:9;flex:1 1 100%;max-width:none}
+  .overview{padding:12px}
+  .ov-leg,.ov-top .viewseg{margin-left:0}
+}
 </style>
 </head>
-<body>
+<body class="v-overview">
 <div class="app">
   <!-- TOPBAR -->
   <div class="topbar">
@@ -238,6 +292,9 @@ input,select,textarea{font-family:inherit}
     <div class="company-pick">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8A9BB5" stroke-width="2"><path d="M3 21h18M6 21V7l6-4 6 4v14M10 9h4M10 13h4M10 17h4"/></svg>
       <select id="companySel"></select>
+    </div>
+    <div class="viewseg" id="viewSeg" role="group" aria-label="View">
+      <button data-v="overview" onclick="setView('overview')">Overview</button><button data-v="chart" onclick="setView('chart')">Chart</button>
     </div>
     <div class="searchbox">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#5B6E8C" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>
@@ -306,6 +363,7 @@ input,select,textarea{font-family:inherit}
     <!-- CANVAS -->
     <div class="canvas-wrap">
       <svg id="chart"></svg>
+      <div class="overview" id="overview"></div>
       <div class="zoom-ctl">
         <button onclick="zoomBy(1.3)" title="Zoom in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M11 8v6M8 11h6M21 21l-4-4"/></svg></button>
         <button onclick="zoomBy(.77)" title="Zoom out"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M8 11h6M21 21l-4-4"/></svg></button>
@@ -579,7 +637,7 @@ function revealPerson(key){
   const s=collapsed[store.active];
   let cur=m[p.managerId];
   while(cur){ s.delete(cur.id); cur=m[cur.managerId]; }
-  render(); centerOn(p.id); openDrawer(p.id);
+  setView('chart'); render(); centerOn(p.id); openDrawer(p.id);
   return true;
 }
 
@@ -703,6 +761,7 @@ function render(){
 
   applyFilterDim();
   renderStats();
+  renderOverview();
 }
 
 function trunc(s,n){s=s||'';return s.length>n?s.slice(0,n-1)+'…':s;}
@@ -745,9 +804,9 @@ function doSearch(){
   matchIdx=-1;
   render();
   document.getElementById('searchCount').textContent=filters.search.trim()?(matchList.length+' found'):'';
-  if(matchList.length){matchIdx=0;centerOn(matchList[0]);}
+  if(matchList.length&&view==='chart'){matchIdx=0;centerOn(matchList[0]);}
 }
-function nextMatch(){ if(!matchList.length)return; matchIdx=(matchIdx+1)%matchList.length; centerOn(matchList[matchIdx]); }
+function nextMatch(){ if(!matchList.length||view!=='chart')return; matchIdx=(matchIdx+1)%matchList.length; centerOn(matchList[matchIdx]); }
 
 /* ---------- filters ---------- */
 function applyFilterDim(){
@@ -807,6 +866,7 @@ function centerOn(id){
   const x=+m[1]+NW/2, y=+m[2]+NH/2;
   const w=svg.node().clientWidth,h=svg.node().clientHeight,scale=1;
   svg.transition().duration(400).call(zoom.transform,d3.zoomIdentity.translate(w/2-x*scale,h/2-y*scale).scale(scale));
+  if(selId!==id) closeDrawer();   // the open form saves onto selId: never let it point at someone else
   selId=id; gRoot.selectAll('.node-card').classed('sel',d=>d.data.id===id);
 }
 
@@ -1047,6 +1107,139 @@ async function exportPDF(){closeDd();toast('Rendering PDF…');try{const cv=awai
 function backupJSON(){closeDd();const blob=new Blob([JSON.stringify(payload(),null,0)],{type:'application/json'});const a=document.createElement('a');const d=new Date();const stamp=d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')+'-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0');a.download='hirelab-orgmapper-'+stamp+'.json';a.href=URL.createObjectURL(blob);a.click();toast('Backup downloaded');}
 function restoreJSON(file){const rd=new FileReader();rd.onload=e=>{try{applyPayload(JSON.parse(e.target.result));saveStore();renderCompanies();buildRegionFilters();render();fitView();toast('Backup restored');}catch(err){toast('Invalid backup file');}};rd.readAsText(file);}
 
+/* ============ OVERVIEW ============
+   One block per team instead of one card per person. A block counts the leader
+   AND everyone below, so blocks + people without a team add up to the total. */
+let view='overview';
+const ov={co:null,at:null,by:'leader',reg:null,sort:'n'};
+const OV_SEG=[['shortlisted','Shortlisted','#10B981'],['interested','Interested','#F59E0B'],['contacted','Contacted','#3B82F6'],
+  ['rejected','Rejected','#F43F5E'],['ats','In ATS, no status','#94A3B8'],['none','Not contacted','#DDE3EA']];
+const OV_SEG_BY=Object.fromEntries(OV_SEG.map(s=>[s[0],s]));
+const NO_REGION='No region';
+function ovKey(p){const s=p.status||'none';return s!=='none'&&OV_SEG_BY[s]?s:((p.candidateIds||[]).length?'ats':'none');}
+function ovStat(a){
+  const c={};OV_SEG.forEach(s=>c[s[0]]=0);a.forEach(p=>c[ovKey(p)]++);
+  const done=a.length-c.none-c.ats;
+  return {n:a.length,c,t:a.filter(p=>p.target).length,a:a.filter(p=>(p.candidateIds||[]).length).length,
+          done,pct:a.length?Math.round(100*done/a.length):0};
+}
+/* Reporting tree that survives bad data: a missing manager or a reporting loop
+   makes that person a top-level entry, so nobody silently disappears. */
+function ovTree(){
+  const m=byId(),kids={},parent={},seen=new Set(),roots=[];
+  people().forEach(p=>{if(p.managerId&&m[p.managerId]&&p.managerId!==p.id)(kids[p.managerId]=kids[p.managerId]||[]).push(p);});
+  const out={};
+  const visit=r=>{seen.add(r.id);roots.push(r);const q=[r];
+    while(q.length){const x=q.pop();out[x.id]=[];(kids[x.id]||[]).forEach(k=>{if(seen.has(k.id))return;seen.add(k.id);parent[k.id]=x;out[x.id].push(k);q.push(k);});}};
+  people().forEach(p=>{if(!p.managerId||!m[p.managerId]||p.managerId===p.id)visit(p);});
+  people().forEach(p=>{if(!seen.has(p.id))visit(p);});
+  const team=p=>{const a=[],q=[p];while(q.length){const x=q.pop();a.push(x);q.push(...out[x.id]);}return a;};
+  // start below the one-report-each levels at the top (CEO > President > ...)
+  let top=null;
+  if(roots.length===1){top=roots[0];while(out[top.id].length===1&&out[out[top.id][0].id].length)top=out[top.id][0];}
+  return {m,kids:out,parent,roots,team,top};
+}
+function ovBar(x){return '<div class="ov-bar">'+OV_SEG.map(s=>x.c[s[0]]?`<i style="flex:${x.c[s[0]]};background:${s[2]}"></i>`:'').join('')+'</div>';}
+function ovBlock(b){
+  const x=b.x, tip=b.name+'\n'+OV_SEG.map(s=>s[1]+': '+x.c[s[0]]).join('\n')+'\nTargets: '+x.t+'\nIn ATS: '+x.a;
+  return `<button class="ov-b" data-${b.reg!=null?'reg':'team'}="${_ae(b.reg!=null?b.reg:b.id)}" data-tip="${_ae(tip)}">
+    <div class="ov-h"><b class="ov-el">${_ae(b.name)}</b><span>${x.n}</span></div>
+    <div class="ov-s ov-el">${_ae(b.sub)||'&nbsp;'}</div>${ovBar(x)}
+    <div class="ov-f"><span class="${x.t?'tg':''}">★ ${x.t}</span><span>${x.a} in ATS</span><span class="${x.done||x.a?'':'gap'}">${x.done||x.a?x.pct+'% contacted':'Untouched'}</span></div></button>`;
+}
+function ovPeople(a){
+  return '<div class="ov-ppl">'+a.map(p=>{const s=OV_SEG_BY[ovKey(p)];
+    return `<button class="ov-p" data-person="${_ae(p.id)}" title="${_ae(p.name+(p.title?' · '+p.title:'')+' · '+s[1])}"><i style="background:${s[2]}"></i><span class="n ov-el">${_ae(p.name)}</span><span class="m ov-el">${_ae(p.title)}</span>${p.leftCompany?'<span class="m" style="flex:none">Left</span>':''}${p.target?'<span class="tg">★</span>':''}</button>`;}).join('')+'</div>';
+}
+function setView(v){
+  view=v;
+  document.body.classList.toggle('v-overview',v==='overview');
+  document.querySelectorAll('#viewSeg button').forEach(b=>{const on=b.dataset.v===v;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);});
+  if(v==='overview') renderOverview(); else fitView();
+}
+function renderOverview(){
+  const el=document.getElementById('overview');
+  if(!el||view!=='overview') return;
+  if(ov.co!==store.active){ov.co=store.active;ov.at=null;ov.reg=null;}
+  const T=ovTree(), only=filters.target, f=a=>only?a.filter(p=>p.target):a, q=filters.search.trim();
+  if(ov.at&&!T.m[ov.at]) ov.at=null;
+  let scope=people(),blocks=[],list=[],lt='',cr='',lead=null;
+  if(q){
+    list=f(people().filter(p=>matchIds.has(p.id)));scope=list;
+    cr='<strong>Search results</strong>';lt='People';
+  }else if(ov.by==='region'){
+    const g={};people().forEach(p=>{const r=p.region||NO_REGION;(g[r]=g[r]||[]).push(p);});
+    if(ov.reg!=null&&!g[ov.reg]) ov.reg=null;
+    if(ov.reg!=null){scope=g[ov.reg];list=f(scope);lt='People';
+      cr=`<button class="nav" data-allreg="1">All regions</button><span>›</span><strong>${_ae(ov.reg)}</strong>`;}
+    else{cr='<strong>All regions</strong>';
+      blocks=Object.entries(g).map(([r,a])=>{const n=a.filter(p=>T.kids[p.id].length).length;
+        return {reg:r,name:r,sub:n+(n===1?' people manager':' people managers'),x:ovStat(f(a))};});}
+  }else{
+    const at=ov.at?T.m[ov.at]:T.top; lead=at;
+    if(at){
+      const chain=[];let c=at;while(c){chain.unshift(c);c=T.parent[c.id];}
+      if(!T.top) cr=`<button class="nav" data-home="1">${_ae(comp().name)}</button><span>›</span>`;
+      let above=!!T.top;   // levels above the starting leader have no overview of their own: open the profile
+      cr+=chain.map((p,i)=>{if(T.top&&p.id===T.top.id)above=false;
+        if(i===chain.length-1)return `<strong>${_ae(p.name)}</strong>`;
+        return above?`<button data-person="${_ae(p.id)}">${_ae(p.name)}</button>`:`<button class="nav" data-team="${_ae(p.id)}">${_ae(p.name)}</button>`;}).join('<span>›</span>');
+      if(!T.top||at.id!==T.top.id) scope=T.team(at);
+    }else cr=`<strong>${_ae(comp().name)}</strong>`;
+    const k=at?T.kids[at.id]:T.roots;
+    blocks=k.filter(p=>T.kids[p.id].length).map(p=>({id:p.id,name:p.name,sub:[p.title,p.region].filter(Boolean).join(' · '),x:ovStat(f(T.team(p)))}));
+    list=f(k.filter(p=>!T.kids[p.id].length));
+    lt=at?'Direct reports with no team':'No manager and no team';
+  }
+  scope=f(scope); if(only) blocks=blocks.filter(b=>b.x.n);
+  const o=ov.sort;
+  blocks.sort((a,b)=>(o==='gap'?a.x.pct-b.x.pct:b.x[o]-a.x[o])||b.x.n-a.x.n||a.name.localeCompare(b.name));
+  const x=ovStat(scope), k=(v,l)=>`<span><b>${v}</b>${l}</span>`;
+  const empty=!people().length?'No people in this company yet. Use Add data to import a list or add one person.'
+    :'No one matches. Clear the search or turn off Targets only.';
+  el.innerHTML=`<div class="ov-top"><div class="ov-crumb">${cr}</div>`
+    +(lead?`<button class="btn" data-person="${_ae(lead.id)}">Open profile</button><button class="btn" data-chart="${_ae(lead.id)}">See in chart</button>`:'')
+    +`<div class="viewseg" role="group" aria-label="Group by"><button data-by="leader" class="${ov.by==='leader'?'on':''}">By leader</button><button data-by="region" class="${ov.by==='region'?'on':''}">By region</button></div></div>`
+    +`<div class="ov-sum">${k(x.n,'people')}${blocks.length?k(blocks.length,ov.by==='region'?'regions':'teams'):''}${k(x.t,'★ targets')}${k(x.a,'in ATS')}${k(x.pct+'%','contacted')}${ovBar(x)}</div>`
+    +`<div class="ov-ctl"><label>Sort by <select id="ovSort"><option value="n">Team size</option><option value="t">Most targets</option><option value="gap">Least contacted</option></select></label>`
+    +`<label><input type="checkbox" id="ovTarget"${only?' checked':''}> Targets only</label><div class="ov-leg">${OV_SEG.map(s=>`<span><i style="background:${s[2]}"></i>${s[1]} ${x.c[s[0]]}</span>`).join('')}</div></div>`
+    +(blocks.length?`<div class="ov-grid">${blocks.map(ovBlock).join('')}</div>`:'')
+    +(list.length?`<h2 class="ov-h2">${lt} (${list.length})</h2>${ovPeople(list)}`:'')
+    +(!blocks.length&&!list.length?`<div class="ov-empty">${empty}</div>`:'');
+  document.getElementById('ovSort').value=o;
+  document.getElementById('ovTip').style.display='none';
+}
+function initOverview(){
+  const el=document.getElementById('overview');
+  const tip=document.createElement('div');tip.id='ovTip';document.body.appendChild(tip);
+  el.addEventListener('click',e=>{
+    const b=e.target.closest('button'); if(!b)return; const d=b.dataset;
+    if(d.person!=null){openDrawer(d.person);return;}
+    if(d.chart!=null){revealPerson(d.chart);return;}
+    if(d.by){ov.by=d.by;ov.at=null;ov.reg=null;}
+    else if(d.team!=null)ov.at=d.team;
+    else if(d.reg!=null)ov.reg=d.reg;
+    else if(d.allreg)ov.reg=null;
+    else if(d.home)ov.at=null;
+    else return;
+    closeDrawer();
+    if(filters.search){document.getElementById('search').value='';doSearch();} else renderOverview();
+    el.scrollTop=0;
+  });
+  el.addEventListener('change',e=>{
+    if(e.target.id==='ovSort'){ov.sort=e.target.value;renderOverview();}
+    if(e.target.id==='ovTarget'){filters.target=e.target.checked;document.getElementById('fTarget').checked=filters.target;applyFilterDim();renderOverview();}
+  });
+  el.addEventListener('mousemove',e=>{
+    const b=e.target.closest('[data-tip]'); if(!b){tip.style.display='none';return;}
+    tip.textContent=b.dataset.tip;tip.style.display='block';
+    tip.style.left=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8)+'px';
+    tip.style.top=Math.min(e.clientY+14,innerHeight-tip.offsetHeight-8)+'px';
+  });
+  el.addEventListener('mouseleave',()=>{tip.style.display='none';});
+  setView('overview');
+}
+
 /* ---------- ui plumbing ---------- */
 function toggleDd(id){document.querySelectorAll('.dd').forEach(d=>{if(d.id!==id)d.classList.remove('open');});document.getElementById(id).classList.toggle('open');}
 function closeDd(){document.querySelectorAll('.dd').forEach(d=>d.classList.remove('open'));}
@@ -1066,6 +1259,7 @@ async function init(){
   buildStatusFilters();
   buildRegionFilters();
   renderCompanies();
+  initOverview();
   render();
   fitView();
   updateFilePill();
@@ -1083,7 +1277,7 @@ async function init(){
   document.getElementById('companySel').onchange=e=>switchCompany(e.target.value);
   document.getElementById('search').addEventListener('input',debounce(doSearch,180));
   document.getElementById('search').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();nextMatch();}});
-  document.getElementById('fTarget').onchange=e=>{filters.target=e.target.checked;applyFilterDim();};
+  document.getElementById('fTarget').onchange=e=>{filters.target=e.target.checked;applyFilterDim();renderOverview();};
   document.getElementById('fExt').onchange=e=>{filters.ext=e.target.checked;applyFilterDim();};
 
   const impDrop=document.getElementById('impDrop'),impFile=document.getElementById('impFile');
