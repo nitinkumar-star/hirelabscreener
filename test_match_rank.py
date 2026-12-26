@@ -73,7 +73,13 @@ def test_city_aliases_ncr_and_relocation():
     ncr = spec(m={'location': 'Gurugram'})
     assert run(person(location='Noida'), ncr)['parts']['location'] == 100
     assert run(person(location='Chennai', preferred_location='Pune'), spec())['parts']['location'] == 100
-    assert run(person(location='Chennai', preferred_location='Anywhere'), spec())['parts']['location'] == 100
+    # a wide wish is not the right city: it ranks between the same state and the city itself
+    for wish in ('Anywhere', 'India', 'Anywhere in South India'):
+        r = run(person(location='Chennai', preferred_location=wish), spec())
+        assert r['parts']['location'] == 70 and 'open to relocate' in r['flags'] and 'right location' not in r['why'], wish
+    r = run(person(location='Coimbatore', preferred_location='Anywhere in South India'), spec(m={'location': 'Indore'}))
+    assert r['parts']['location'] == 30 and 'relocation' in r['flags']
+    assert run(person(location='Bangalore', preferred_location='India'), spec())['parts']['location'] == 100
     far = run(person(location='Chennai'), spec())
     assert far['parts']['location'] == 30 and 'relocation' in far['flags'] and not far['out_of_range']
     pan = spec(m={'location': 'Pan India'})

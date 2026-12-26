@@ -280,6 +280,9 @@ def _ctc_part(ctc, expected, spec):
     return 0, 'over budget (%g LPA)' % ctc
 
 
+OPEN_TO_MOVE = 70       # between the same state (60) and the job's own city (100)
+
+
 def _loc_part(loc, pref, spec):
     job = spec['places']
     if not job:
@@ -287,7 +290,13 @@ def _loc_part(loc, pref, spec):
     have, want = mt.Places(loc), mt.Places(pref)
     if have.any and not (have.cities or have.states):      # "India" as the CURRENT place is no place
         have.any = False
-    got = [x for x in (mt.place_fit(have, job), mt.place_fit(want, job)) if x is not None]
+    have.states, have.open = have.states | have.open, set()
+    here, wide = mt.place_fit(have, job), mt.place_fit(want, job)
+    want.any, want.open = False, set()                     # what is left: cities and states named one by one
+    named = mt.place_fit(want, job)
+    if wide == 100 and here != 100 and named != 100:       # "India", "Anywhere in South India": may move, is not there
+        return OPEN_TO_MOVE, 'open to relocate'
+    got = [x for x in (here, named) if x is not None]
     if not got:
         return None, 'location not known'
     best = max(got)
