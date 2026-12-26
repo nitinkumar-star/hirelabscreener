@@ -39,6 +39,8 @@ _MODULE_NAMES = [
     'ra_report',       # Research Agent: client effort report (one page, numbers only)
     'ra_pack',         # Research Agent: Research Pack and report card
     'ra_suggest',      # Research Agent: "RA suggested" people on Matching Candidates
+    'sa_links',        # Screening Agent: which Naukri card and search string a CV came from
+    'sa_check',        # Screening Agent: check list, SA's checks, CVs to open, results of CVs
     'mail_guard',      # per-job switch: automated e-mails OFF for that job's candidates
     'user_templates',  # per-recruiter email / WhatsApp templates
     'call_intel',      # saved call analyses (report + recording)

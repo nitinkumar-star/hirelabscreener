@@ -279,6 +279,7 @@
     drawTop(card(w, 'Next action'), m.id);
     drawNote(card(w, 'Research note'), m.id, '', function () { cov.innerHTML = ''; drawCoverage(card(cov, 'Coverage'), { mandate_id: m.id }); });
     RASearch.mount(m.id, w);
+    if (window.SACheck) SACheck.mount(m.id, w);
     if (window.RARules) RARules.mount(m.id, w);
     w.appendChild(cov); drawCoverage(card(cov, 'Coverage'), { mandate_id: m.id });
     drawSuggested(card(w, 'RA suggested'), m.id);
