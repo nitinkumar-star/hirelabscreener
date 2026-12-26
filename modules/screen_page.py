@@ -48,7 +48,7 @@ import os
 
 from flask import Blueprint, Response, request, jsonify, copy_current_request_context
 
-from modules.shared import get_db, effective_company_id, real_user_id, login_required, _core
+from modules.shared import get_db, effective_company_id, real_user_id, is_company_admin, login_required, _core
 from modules import naukri_screen as ns
 
 bp = Blueprint('screen_page', __name__, url_prefix='/api/screen-page')
@@ -300,10 +300,16 @@ def run_job(job, mandate_id, page_text):
                              (mandate_id, effective_company_id())).fetchone()
             if not m:
                 raise ns.ScreenError('Mandate not found, or it is not yours.', 404)
-            n = 0
+            # the string is fixed for the whole page, even if another one becomes active meanwhile
+            from modules.ra_search import page_summary, string_for_page
+            sid, runs, lost, n = string_for_page(conn, mandate_id), [], 0, 0
             for x in range(0, len(cards), BATCH):
                 batch = cards[x:x + BATCH]
-                got = ns.screen_cards(conn, core, m, batch)
+                got = ns.screen_cards(conn, core, m, batch, sid)
+                if got.get('run_id'):
+                    runs.append(got['run_id'])
+                else:
+                    lost += len(batch)
                 by_key = {r['key']: r for r in got['results']}
                 rows = []
                 for c in batch:
@@ -316,6 +322,13 @@ def run_job(job, mandate_id, page_text):
                     if got.get('analysis_id'):
                         job['analysis_ids'].append(got['analysis_id'])
                     job['updated'] = time.time()
+            if lost:
+                with _jobs_lock:
+                    job['warnings'].append('The results are complete, but %d profiles could not be saved to the history.' % lost)
+            try:
+                _update(job, history=page_summary(conn, mandate_id, runs, sid))
+            except Exception as e:
+                print('[screen-page] history summary failed: %s' % e)
         finally:
             conn.close()
         _update(job, status='done', stage='done', finished=time.time())
@@ -341,6 +354,8 @@ def _public(job):
                 'expected': job.get('expected'), 'warnings': list(job['warnings']),
                 'error': job.get('error') or '', 'counts': _counts(rows), 'rows': rows,
                 'analysis_ids': list(job['analysis_ids']),
+                # search strings are for company admins only
+                'history': job.get('history') if is_company_admin() else None,
                 'elapsed': round((job.get('finished') or time.time()) - job['started'], 1)}
 
 

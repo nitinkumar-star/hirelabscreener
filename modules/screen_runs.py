@@ -114,8 +114,11 @@ def _prompt_of(conn, r):
     return p['text'] if p else ''
 
 
-def save_run(conn, m, profiles, clean, results, system_prompt, rules, limits):
-    """Keep one screening batch. Returns the analysis (group) id, or 0."""
+def save_run(conn, m, profiles, clean, results, system_prompt, rules, limits, string_id=0, info=None):
+    """Keep one screening batch. Returns the analysis (group) id, or 0.
+    string_id: the search string this page belongs to (modules/ra_search.py), 0 =
+    not recorded. Batches of different strings never share an analysis.
+    info: a dict that receives the batch id (run_id)."""
     try:
         from modules.naukri_screen import redact
         co, uid = effective_company_id(), int(real_user_id() or 0)
@@ -134,25 +137,41 @@ def save_run(conn, m, profiles, clean, results, system_prompt, rules, limits):
                           'dupe': (r.get('dupe') or {}).get('label') if isinstance(r.get('dupe'), dict) else '',
                           'card': t})
         cnt = {v: sum(1 for c in cards if c['verdict'] == v) for v in ('open', 'maybe', 'skip')}
+        # One writer at a time from here: the extension sends the batches of a page
+        # together, and each used to miss the others and start its own analysis.
+        conn.commit()
+        conn.execute('BEGIN IMMEDIATE')
         now = _now()
         since = (now - datetime.timedelta(minutes=GROUP_MINUTES)).isoformat(timespec='seconds')
         last = conn.execute('SELECT group_id FROM ext_screen_runs WHERE company_id=? AND user_id=? AND mandate_id=? '
-                            'AND created_at>=? ORDER BY created_at DESC, id DESC LIMIT 1', (co, uid, m['id'], since)).fetchone()
+                            'AND created_at>=? AND COALESCE(string_id,0)=? ORDER BY created_at DESC, id DESC LIMIT 1',
+                            (co, uid, m['id'], since, string_id)).fetchone()
         prompt_hash, own_copy = _keep_prompt(conn, co, system_prompt or '')
         cur = conn.execute('INSERT INTO ext_screen_runs (company_id, user_id, mandate_id, group_id, n_cards, n_open, n_maybe, '
-                           'n_skip, prompt_hash, system_prompt, rules, limits, cards, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                           'n_skip, prompt_hash, system_prompt, rules, limits, cards, created_at, string_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                            (co, uid, m['id'], last['group_id'] if last else 0, len(cards), cnt['open'], cnt['maybe'],
                             cnt['skip'], prompt_hash, own_copy,
                             json.dumps(list(rules or []), ensure_ascii=False), json.dumps(limits or {}, ensure_ascii=False, default=str),
-                            json.dumps(cards, ensure_ascii=False, default=str), ts()))
+                            json.dumps(cards, ensure_ascii=False, default=str), ts(), string_id))
         gid = last['group_id'] if last else cur.lastrowid
         if not last:
             conn.execute('UPDATE ext_screen_runs SET group_id=? WHERE id=?', (gid, cur.lastrowid))
+        if string_id:
+            from modules.ra_search import mark_screened
+            mark_screened(conn, string_id)
         conn.commit()
-        return gid
     except Exception as exc:
+        conn.rollback()
         print('[screen-runs] not saved: %s: %s' % (type(exc).__name__, exc))
         return 0
+    if info is not None:
+        info['run_id'] = cur.lastrowid
+    try:
+        from modules.ra_people import save_people
+        save_people(conn, cur.lastrowid, cards)
+    except Exception as exc:                 # the background loop saves them later
+        print('[screen-runs] people not saved yet: %s: %s' % (type(exc).__name__, exc))
+    return gid
 
 
 # ══════════════════════════════════════════════════════════════════════════

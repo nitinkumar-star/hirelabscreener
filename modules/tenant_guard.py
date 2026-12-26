@@ -59,6 +59,8 @@ _RULES = [(re.compile(p), t, c) for p, t, c in [
     (r'^/api/mandates/(\d+)(/|$)', 'mandates', 'owner_id'),
     (r'^/api/access/mandates/(\d+)(/|$)', 'mandates', 'owner_id'),
     (r'^/api/review/(\d+)(/|$)', 'mandates', 'owner_id'),
+    (r'^/api/ra/strings/(\d+)(/|$)', 'ra_strings', 'company_id'),
+    (r'^/api/ra/mandate/(\d+)(/|$)', 'mandates', 'owner_id'),
     (r'^/api/job-profile/(\d+)(/|$)', 'mandates', 'owner_id'),
     (r'^/api/match/mandate/(\d+)(/|$)', 'mandates', 'owner_id'),
     (r'^/api/match/diag/job/(\d+)(/|$)', 'mandates', 'owner_id'),
