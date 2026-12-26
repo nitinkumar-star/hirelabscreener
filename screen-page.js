@@ -103,6 +103,7 @@
       + '<span id="screen-progress"></span>'
       + '</div>'
       + '<div id="screen-summary"></div>'
+      + '<div id="screen-history" style="font-size:12.5px;margin-bottom:6px"></div>'
       + '<div id="screen-warnings"></div>'
       + '<table id="screen-results"><thead><tr>'
       + '<th>#</th><th>Name</th><th>Verdict</th><th>Reason</th><th>Exp</th><th>CTC</th><th>Location</th>'
@@ -155,6 +156,11 @@
           + (c.UNKNOWN ? ', UNKNOWN ' + c.UNKNOWN : '') + '. Already in ATS: ' + (c.in_ats || 0) + '.')
         : '';
     }
+    var hs = el('screen-history'), x = j.history;
+    if (hs) hs.textContent = !x ? '' : (x.string ? 'Search ' + x.string : 'String not recorded'
+      + (x.waiting ? ' (' + x.waiting + ' is approved but not marked as searched)' : '') + '. Link it in Job Breakdown, Search history')
+      + '. New ' + x.new + ', seen before ' + x.repeat + (x.seen_on_another_job ? ' (' + x.seen_on_another_job + ' only on another job)' : '')
+      + ', possibly the same ' + x.possible + '.';
     var w = el('screen-warnings');
     if (w) w.textContent = (j.warnings || []).join('\n');
   }

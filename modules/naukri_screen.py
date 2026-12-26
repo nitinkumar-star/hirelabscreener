@@ -592,11 +592,12 @@ def clean_profiles(profiles):
     return clean, keys
 
 
-def screen_cards(conn, core, m, profiles):
+def screen_cards(conn, core, m, profiles, string_id=None):
     """Screen one batch of cards (any size; the extension sends <= 12) against
     mandate row m. The single implementation behind POST /api/extension/screen
     and the Screen Naukri Page (modules/screen_page.py).
-    Returns {results, rules_used, duplicates, analysis_id, export_url};
+    string_id: the search string the page belongs to; None = look it up now.
+    Returns {results, rules_used, duplicates, analysis_id, export_url, run_id};
     raises ScreenError."""
     clean, keys = clean_profiles(profiles)
     if not clean:
@@ -607,6 +608,9 @@ def screen_cards(conn, core, m, profiles):
     uid = int(real_user_id() or 0)
     if not _rate_ok('screen', uid, SCREEN_LIMIT):
         raise ScreenError('Too many analyses in the last 10 minutes. Wait a little and retry.', 429)
+    if string_id is None:                    # before the AI call: it may take a minute
+        from modules.ra_search import string_for_page
+        string_id = string_for_page(conn, m['id'])
     rules, _chat, _a, _b = _get_state(conn, m['id'])
     from modules import card_facts as cf
     prof = {}
@@ -678,10 +682,10 @@ def screen_cards(conn, core, m, profiles):
         r['facts'] = {'exp': f.get('exp'), 'ctc': f.get('ctc'), 'notice': f.get('notice'),
                       'company': f.get('company'), 'company_name': f.get('company_name')}
     # Keep the analysis so it can be exported and checked with Claude (modules/screen_runs.py).
-    analysis_id, export_url = 0, ''
+    analysis_id, export_url, info = 0, '', {}
     try:
         from modules.screen_runs import save_run
-        analysis_id = save_run(conn, m, profiles, clean, results, system, rules, limits)
+        analysis_id = save_run(conn, m, profiles, clean, results, system, rules, limits, string_id, info)
         if analysis_id:
             import os as _os
             base = (_os.environ.get('PUBLIC_BASE_URL') or request.host_url).rstrip('/')
@@ -697,7 +701,7 @@ def screen_cards(conn, core, m, profiles):
     except Exception as e:
         print('[naukri-screen] log failed: %s' % e)
     return {'results': results, 'rules_used': len(rules), 'duplicates': n_dupes,
-            'analysis_id': analysis_id, 'export_url': export_url}
+            'analysis_id': analysis_id, 'export_url': export_url, 'run_id': info.get('run_id') or 0}
 
 
 @bp.route('', methods=['POST', 'OPTIONS'], strict_slashes=False)
