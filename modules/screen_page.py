@@ -83,7 +83,7 @@ _LABELS = [
 # "Lockheed" is not "loc."): no letter may follow it
 _LABEL_RX = [(k, re.compile(r'^\s*(?:%s)(?![A-Za-z])\s*(?::|-|\u2013)?\s*(.*)$' % rx, re.I)) for k, rx in _LABELS]
 _NOISE = re.compile(r'^(save|saved|view|view phone|call|download|shortlist|comment|similar profiles?|'
-                    r'verified.*|premium|active|new|\d+\s+similar profiles|view phone number|call candidate|cv|\+\s*\d+ more|\d+\s*(?:d|days?|hrs?|h)\s*ago|modified.*|active.*ago|'
+                    r'verified.*|premium|active|new|[\d,]+\s+similar profiles|view phone number|call candidate|candidate default profile|cv|more|\+\s*\d+ more|\d+\s*(?:d|days?|hrs?|h)\s*ago|modified.*|active.*ago|'
                     r'select|add to|send (?:mail|nvite|invite)|message|ai_text|hidden gem|trending|actively applying)$', re.I)
 _MONEY = re.compile(r'(?:₹|rs\.?|inr)?\s*\d{1,3}(?:\.\d{1,2})?\s*(?:lacs?|lakhs?|lpa|crores?|cr)\b|not\s+disclosed', re.I)
 _EXP = re.compile(r'(?<![\d.])\d{1,2}(?:\.\d{1,2})?\s*(?:y|yrs?|years?)\b(?:\s*\d{1,2}\s*(?:m|mos?|months?)\b)?', re.I)
@@ -174,9 +174,10 @@ def card_fields(text, name=''):
                 lists[listing].append(l)
             continue
         if listing:
+            l = l.strip(' |')                    # Naukri ends each skill with a bar: "Cost Estimation |"
             if len(l) > 60 or '|' in l and listing != 'also':       # the headline under the skills
                 listing = None
-            else:
+            elif l:
                 lists[listing].append(l)
             continue
         if not seen_label:
@@ -196,7 +197,7 @@ def card_fields(text, name=''):
         f['previous'] = (pt + (' at ' + pc if pc else ''))[:160]
     f['education'] = re.sub(r'\s+', ' ', vals.get('education', ''))[:160]
     f['preferred_locations'] = _clean_list(vals.get('pref'), 8)
-    f['key_skills'] = _clean_list(vals.get('skills') or vals.get('also'), 12)
+    f['key_skills'] = _clean_list(vals.get('skills') or vals.get('also'), 25)
     # location: a labelled one, else the text after the pay on the summary line,
     # else the first short place-like line among the summary lines
     loc = vals.get('location', '')

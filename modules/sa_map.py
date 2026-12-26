@@ -50,7 +50,7 @@ bp = Blueprint('sa_map', __name__, url_prefix='/api/sa/map')
 pages = Blueprint('sa_map_ui', __name__)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-TAG_REV = 2                       # raise it when the reading below improves: saved cards are tagged again
+TAG_REV = 3                       # raise it when the reading below improves: saved cards are tagged again
 LOAD_BATCH = 5
 PAGE, PAGE_BRIEF, TOP = 40, 25, 30
 MAX_PRODUCTS = 4
