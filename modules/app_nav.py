@@ -244,7 +244,6 @@ _JS = r"""(function(){
     if (document.getElementById('hln-sb-jobs')) get('/api/mandates').then(function(r){ var l = Array.isArray(r) ? r : (r && (r.mandates || r.items)) || [];
       badge('sb-jobs', l.filter(function(m){ return (m.status || 'active') === 'active'; }).length); });
     get('/api/tasks?stale_limit=0').then(function(r){ if (r && r.counts) badge('sb-tasks', (r.counts.overdue || 0) + (r.counts.today || 0)); });
-    get('/api/emailbox/counts').then(function(r){ if (r && r.ok) badge('sb-email', r.unread); });
   }
   function start(){
     document.head.appendChild(el('style', {}, css));

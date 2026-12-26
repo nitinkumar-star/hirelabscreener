@@ -371,37 +371,25 @@ class FullGmail:
         return 'OK', out
 
 
-def test_real_sync_uses_gmail_threads_and_mirrors_old_mail(srv, monkeypatch):
+def test_real_sync_no_longer_mirrors_the_whole_mailbox(srv, monkeypatch):
+    """The Email Box is gone (Dec 2026): the sync reads INBOX and Sent only. What it
+    keeps is covered in test_mail_light.py."""
     import imaplib
     import email.utils
     conn = srv.get_db(); now = srv.ts()
     conn.execute("INSERT OR REPLACE INTO companies (id, name, status, created_at) VALUES (?,?,?,?)", (CO2, 'E2E Co', 'active', now))
     for k, v in (('smtp_email', 'me@hirelab.test'), ('smtp_app_password', 'app-pass-1234'), ('imap_host', 'imap.gmail.com')):
         conn.execute("INSERT OR REPLACE INTO tenant_settings (company_id,key,value) VALUES (?,?,?)", (CO2, k, v))
-    conn.execute("INSERT INTO emails (owner_id, msg_id, folder, from_addr, subject, date_ts, is_read, thread_id, user_id, "
-                 "is_deleted, is_archived, is_starred, created_at, body) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                 (CO2, '<old@x>', 'Inbox', 'client@x.com', 'Old', NOW - 60 * DAY, 0, 'conv-old', 0, 0, 0, 0, now, 'b'))
     conn.commit(); conn.close()
-    recent = email.utils.formatdate(NOW - 2 * DAY, localtime=True)
-    new = {'uid': 2, 'mid': '<new@x>', 'thr': '4242', 'seen': False, 'labels': ['\\Inbox'], 'subject': 'Interview Schedule', 'date': recent}
-    old = {'uid': 1, 'mid': '<old@x>', 'thr': '1111', 'seen': True, 'labels': ['\\Inbox'], 'subject': 'Old',
-           'date': email.utils.formatdate(NOW - 60 * DAY, localtime=True)}
     history = {'uid': 3, 'mid': '<jan@x>', 'thr': '3333', 'seen': True, 'labels': ['Newsletter'], 'subject': 'January',
-               'date': email.utils.formatdate(NOW - 330 * DAY, localtime=True)}   # only in All Mail: archived, 11 months old
-    FullGmail.folders = {'INBOX': [new], '[Gmail]/All Mail': [old, new, history], '[Gmail]/Sent Mail': [], '[Gmail]/Trash': []}
+               'date': email.utils.formatdate(NOW - 330 * DAY, localtime=True)}
+    FullGmail.folders = {'INBOX': [], '[Gmail]/All Mail': [history], '[Gmail]/Sent Mail': [], '[Gmail]/Trash': []}
     monkeypatch.setattr(imaplib, 'IMAP4_SSL', FullGmail)
     added, err = srv._sync_mailbox(CO2)
-    assert err is None and added == 1
     conn = srv.get_db()
-    rows = {r['msg_id']: dict(r) for r in conn.execute('SELECT * FROM emails WHERE owner_id=?', (CO2,))}
+    n = conn.execute('SELECT COUNT(*) FROM emails WHERE owner_id=?', (CO2,)).fetchone()[0]
     conn.close()
-    assert rows['<new@x>']['thread_id'] == 'gm-4242'                  # Gmail's conversation from the first sync
-    assert rows['<old@x>']['is_read'] == 1                            # read in Gmail 60 days ago: now read here
-    assert rows['<old@x>']['thread_id'] == 'gm-1111' and rows['<old@x>']['gm_uid'] == 1
-    h = rows['<jan@x>']                                               # the history download, in the same sync
-    assert h['backfilled'] == 1 and h['is_archived'] == 1 and h['is_read'] == 1 and h['thread_id'] == 'gm-3333'
-    assert json.loads(h['gm_labels']) == ['Newsletter'] and h['body'] == 'Hello'
-
+    assert err is None and added == 0 and n == 0
 
 
 # ── PR B: categories, history download, labels ────────────────────────────

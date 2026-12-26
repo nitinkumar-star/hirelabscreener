@@ -13976,6 +13976,17 @@ def crm_client_emails(cid):
         params.append(contact_id)
     sql += ' ORDER BY created_at ASC, id ASC'
     rows = conn.execute(sql, params).fetchall()
+    synced = []
+    try:   # mail exchanged with this client's people in Gmail or from anywhere in the ATS
+        from modules.mail_light import with_contacts, names_by_message
+        people = [r['email'] for r in conn.execute(
+            "SELECT email FROM crm_contacts WHERE company_id=? AND client_id=? AND COALESCE(is_active,1)=1 "
+            "AND COALESCE(email,'')!=''" + (' AND id=?' if contact_id else ''),
+            [company_id, cid] + ([contact_id] if contact_id else [])).fetchall()]
+        synced = with_contacts(conn, company_id, people, session.get('user_id'))
+        files = names_by_message(conn, company_id, [m['msg_id'] for m in synced])
+    except Exception as e:
+        print('[crm] client mail: %s' % e)
     conn.close()
     out = []
     for r in rows:
@@ -13992,6 +14003,19 @@ def crm_client_emails(cid):
             'to': meta.get('to', ''), 'from': meta.get('from', ''),
             'sent': bool(meta.get('sent', False)),
         })
+    if synced:
+        from modules.mail_light import iso
+        logged = {(_norm_subject(e['subject']), (e['created_at'] or '')[:10]) for e in out}
+        for m in synced:
+            when = iso(m['date_ts']) if m['date_ts'] else (m['created_at'] or '')
+            if m['folder'] == 'Sent' and (_norm_subject(m['subject']), when[:10]) in logged:
+                continue            # already on the timeline
+            out.append({'id': 'm%d' % m['id'], 'contact_id': None, 'subject': m['subject'] or '',
+                        'body': m['body'] or '', 'created_at': when, 'to': m['to_addr'] or '',
+                        'direction': 'outgoing' if m['folder'] == 'Sent' else 'incoming',
+                        'from': m['from_addr'] or '', 'sent': m['folder'] == 'Sent',
+                        'files': files.get(m['msg_id'], [])})
+        out.sort(key=lambda e: e['created_at'] or '')
     return jsonify({'ok': True, 'emails': out})
 
 
@@ -16729,6 +16753,9 @@ def _sync_mailbox_impl(oid, box_uid=0):
     email_to_cid = {}
     for r in conn.execute("SELECT id,email FROM candidates WHERE owner_id=? AND COALESCE(email,'')!=''", (oid,)).fetchall():
         email_to_cid[(r['email'] or '').strip().lower()] = r['id']
+    # Only recruiting mail is kept, text only (modules/mail_light.py).
+    from modules import mail_light
+    _known = mail_light.load_known(conn, oid, [user])
     folders = [('INBOX', 'Inbox'), ('"' + _find_sent_folder(M) + '"', 'Sent')]
     try:
         from modules.mail_mirror import is_gmail as _is_gm
@@ -16776,8 +16803,12 @@ def _sync_mailbox_impl(oid, box_uid=0):
                                                    [oid, box_uid] + _chunk).fetchall():
                                 _have.add(_r[0])
                         _todo = set(n for n in ids if _num2mid.get(n) not in _have)
-                except Exception:
-                    _todo = set(ids)
+                    # headers decide; unrelated mail is never downloaded
+                    _todo = mail_light.pick(M, oid, box_uid, fname, [n for n in ids if n in _todo],
+                                            _num2mid, _known)
+                except Exception as _pe:
+                    print('[email-sync] headers:', _pe)
+                    continue              # next cycle tries again; never copy everything
                 for num in ids:
                     try:
                         if num not in _todo:
@@ -16815,21 +16846,6 @@ def _sync_mailbox_impl(oid, box_uid=0):
             except Exception:
                 continue
         conn.commit()
-        # Mail put in Gmail's Trash (in Gmail itself) -> deleted here as well.
-        try:
-            from modules.mail_power import mirror_gmail_trash
-            mirror_gmail_trash(M, conn, oid, box_uid, since)
-        except Exception as _te:
-            print('[email-sync] trash mirror:', _te)
-        # Whole-mailbox Gmail -> ATS state (read, stars, archived, deleted, Gmail
-        # threads), at most every mail_mirror_minutes (modules/mail_mirror.py).
-        try:
-            from modules.mail_mirror import run_if_due, run_backfill
-            run_if_due(M, conn, oid, box_uid)
-            # then the next few old mails of the history download (newest first)
-            run_backfill(M, conn, oid, box_uid, user)
-        except Exception as _me:
-            print('[email-sync] state mirror:', _me)
     finally:
         conn.close()
         try: M.logout()
@@ -16838,8 +16854,8 @@ def _sync_mailbox_impl(oid, box_uid=0):
 
 
 def _ingest_mail(conn, oid, box_uid, user, msg, fname, email_to_cid, gthr='', fallback_mid='', backfill=False):
-    """Store ONE synced mail (or refresh its body if it is already here). Used by the
-    normal sync and by the history download (modules/mail_mirror.py).
+    """Store ONE synced mail, text only (or refresh its body if it is already here).
+    Attachments stay in Gmail: only their names are recorded.
     backfill=True: an OLD mail from the history download. It is marked backfilled=1
     so reply / bounce detection (campaigns) never mistakes it for something new,
     and it is not written to email_messages (the Email Agent's "received" log).
@@ -16855,7 +16871,9 @@ def _ingest_mail(conn, oid, box_uid, user, msg, fname, email_to_cid, gthr='', fa
     irt = (msg.get('In-Reply-To') or '').strip()
     refs = (msg.get('References') or '').strip()
     text, htmlbody = _email_bodies(msg)
-    text = text[:20000]; htmlbody = (htmlbody or '')[:400000]
+    # Text only. A mail with no text at all still needs a body: an empty one would be
+    # downloaded again on every sync.
+    text = text[:20000].strip() or '(no text in this mail)'; htmlbody = ''
     snip = re.sub(r'\s+', ' ', text)[:220]
     cid = email_to_cid.get((addr or '').lower()) or email_to_cid.get((taddr or '').lower())
     other = addr if fname == 'Inbox' else (taddr or addr)
@@ -16878,8 +16896,7 @@ def _ingest_mail(conn, oid, box_uid, user, msg, fname, email_to_cid, gthr='', fa
     eid = _icur.lastrowid
     if backfill:
         conn.execute('UPDATE emails SET backfilled=1 WHERE id=?', (eid,))
-    # Capture real attachments once, on first insert.
-    _save_incoming_attachments(msg, conn, oid, eid)
+    _note_attachments(msg, conn, oid, eid)
     if cid and fname == 'Inbox' and not backfill:
         conn.execute('INSERT OR IGNORE INTO email_messages (company_id,candidate_id,direction,'
             'from_addr,to_addr,subject,body,message_id,in_reply_to,sent_at,created_at) '
@@ -17914,39 +17931,18 @@ def _attachments_for_email(conn, oid, email_id):
                         "ORDER BY id", (oid, email_id)).fetchall()
 
 
-def _save_incoming_attachments(msg, conn, oid, email_id):
-    """Walk an incoming MIME message, save real attachments to the persistent
-    disk and record them (direction='in'). Inline images without a filename are
-    skipped. Called once, only when a message is first inserted."""
-    import uuid as _uuid
+def _note_attachments(msg, conn, oid, email_id):
+    """Record the NAMES of a synced mail's attachments. The files stay in Gmail
+    (path is empty, so the download route answers "Not found")."""
     n = 0
     try:
-        for part in msg.walk():
-            if part.get_content_maintype() == 'multipart':
-                continue
-            fname = part.get_filename()
-            disp = (part.get('Content-Disposition') or '')
-            if not fname or ('attachment' not in disp.lower() and part.get_content_maintype() == 'text'):
-                continue
-            try:
-                data = part.get_payload(decode=True)
-            except Exception:
-                data = None
-            if not data or len(data) > _ATTACH_MAX_BYTES:
-                continue
-            safe = _safe_filename(_email_decode(fname))
-            sub = os.path.join(EMAIL_ATTACH_DIR, str(oid or 0))
-            os.makedirs(sub, exist_ok=True)
-            disk = os.path.join(sub, _uuid.uuid4().hex + '_' + safe)
-            with open(disk, 'wb') as fh:
-                fh.write(data)
+        from modules.mail_light import attachment_names
+        for name, mime, size in attachment_names(msg):
             conn.execute("INSERT INTO email_attachments (owner_id,email_id,direction,filename,mime,size,path,created_at) "
-                         "VALUES (?,?,?,?,?,?,?,?)",
-                         (oid, email_id, 'in', safe, part.get_content_type() or 'application/octet-stream',
-                          len(data), disk, ts()))
+                         "VALUES (?,?,?,?,?,?,?,?)", (oid, email_id, 'in', name, mime, size, '', ts()))
             n += 1
     except Exception as e:
-        print('[email-service] incoming attach error:', e)
+        print('[email-service] attachment names:', e)
     return n
 
 
@@ -19565,12 +19561,35 @@ def candidate_email_thread(cid):
         _sync_imap_inbox(effective_company_id())
     conn = get_db()
     rows = conn.execute(
-        'SELECT id, direction, from_addr, to_addr, subject, body, sent_at '
+        'SELECT id, direction, from_addr, to_addr, subject, body, sent_at, message_id '
         'FROM email_messages WHERE company_id=? AND candidate_id=? '
         'ORDER BY sent_at ASC, id ASC',
         (effective_company_id(), cid)).fetchall()
+    out = [dict(r) for r in rows]
+    try:   # mail written to this person straight from Gmail (the sync files replies itself)
+        from modules.access import scoped_user
+        from modules.mail_light import with_contacts, iso
+        cand = conn.execute('SELECT email FROM candidates WHERE id=? AND owner_id=?', (cid, effective_company_id())).fetchone()
+        have = {m['message_id'] for m in out}
+        for m in with_contacts(conn, effective_company_id(), [cand['email'] if cand else ''], session.get('user_id'),
+                               company_box=not scoped_user()):
+            if m['msg_id'] and m['msg_id'] not in have:
+                out.append({'id': 'm%d' % m['id'], 'direction': 'sent' if m['folder'] == 'Sent' else 'received',
+                            'from_addr': m['from_addr'], 'to_addr': m['to_addr'], 'subject': m['subject'],
+                            'body': m['body'], 'message_id': m['msg_id'],
+                            'sent_at': iso(m['date_ts']) if m['date_ts'] else m['created_at']})
+        out.sort(key=lambda m: m['sent_at'] or '')
+    except Exception as e:
+        print('[email-thread] gmail copies: %s' % e)
+    try:   # the files themselves are in Gmail; the profile shows their names
+        from modules.mail_light import names_by_message
+        names = names_by_message(conn, effective_company_id(), [m['message_id'] for m in out])
+        for m in out:
+            m['files'] = names.get(m['message_id'], [])
+    except Exception as e:
+        print('[email-thread] file names: %s' % e)
     conn.close()
-    return jsonify({'ok': True, 'messages': [dict(r) for r in rows]})
+    return jsonify({'ok': True, 'messages': out})
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -20005,25 +20024,27 @@ def email_service_send(to, subject, body_text, body_html=None, cc='', bcc='',
             qs = ','.join('?' * len(_pending_ids))
             conn.execute("UPDATE email_attachments SET email_id=? WHERE owner_id=? AND id IN (" + qs + ")",
                          tuple([new_email_id, oid] + _pending_ids))
-        # Record copies of any forwarded attachments against this sent email.
+        # A forwarded file: only its name is kept against this sent mail.
         for _a in _att_files:
             if _a.get('forward'):
-                try:
-                    import uuid as _uuid2
-                    _sub = os.path.join(EMAIL_ATTACH_DIR, str(oid or 0))
-                    os.makedirs(_sub, exist_ok=True)
-                    _dst = os.path.join(_sub, _uuid2.uuid4().hex + '_' + _safe_filename(_a['filename']))
-                    shutil.copyfile(_a['path'], _dst)
-                    _sz = os.path.getsize(_dst)
-                    conn.execute("INSERT INTO email_attachments (owner_id,email_id,direction,filename,mime,size,path,"
-                                 "created_at) VALUES (?,?,?,?,?,?,?,?)",
-                                 (oid, new_email_id, 'out', _a['filename'], _a['mime'], _sz, _dst, ts()))
-                except Exception as _ce:
-                    print('[email-service] forward-copy error:', _ce)
+                conn.execute("INSERT INTO email_attachments (owner_id,email_id,direction,filename,mime,size,path,"
+                             "created_at) VALUES (?,?,?,?,?,?,?,?)",
+                             (oid, new_email_id, 'out', _a['filename'], _a['mime'],
+                              os.path.getsize(_a['path']), '', ts()))
         if candidate_id:
             conn.execute("INSERT OR IGNORE INTO email_messages (company_id,candidate_id,direction,from_addr,to_addr,"
                          "subject,body,message_id,in_reply_to,sent_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                          (oid, candidate_id, 'sent', email_addr, to, subject, text, mid, in_reply_to, ts(), ts()))
+        conn.commit()
+        # The mail has gone out (Gmail's Sent folder holds the files): the uploaded
+        # copies leave the disk, their names stay with the sent mail.
+        for _a in _att_files:
+            if _a.get('id'):
+                try:
+                    os.remove(_a['path'])
+                    conn.execute("UPDATE email_attachments SET path='' WHERE owner_id=? AND id=?", (oid, _a['id']))
+                except OSError as _fe:
+                    print('[email-service] attachment cleanup:', _fe)
         conn.commit(); conn.close()
     except Exception as _e:
         print('[email-service] store error:', _e)

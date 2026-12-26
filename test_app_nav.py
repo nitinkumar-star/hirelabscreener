@@ -32,7 +32,7 @@ def test_menu_is_the_main_sidebar_in_order():
     by = {x['id']: x for x in menu['items']}
     # names, links and icons come straight from the sidebar
     assert by['sb-home']['title'] == 'Home' and by['sb-home']['href'] == '/?go=home'
-    assert by['sb-email']['title'] == 'Email Box' and by['sb-email']['href'] == '/?go=email'
+    assert by['sb-email']['title'] == 'Email' and by['sb-email']['href'] == '/?go=email'
     assert by['sb-teamactivity']['href'] == '/team-activity' and by['sb-teamactivity']['rs_hide']
     assert by['sb-admin']['title'] == 'Admin Panel' and by['sb-admin']['bottom']
     assert by['sb-gear']['title'] == 'Settings' and by['sb-gear']['bottom']

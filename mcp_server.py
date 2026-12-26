@@ -740,7 +740,7 @@ TOOLS = [
     {
         "name": "ats_read",
         "description": ("Read data from ANY read-only ATS route found with ats_catalog, e.g. '/api/invoices', "
-                        "'/api/crm/clients', '/api/candidates/123/interviews', '/api/emailbox/list' with "
+                        "'/api/crm/clients', '/api/candidates/123/interviews', '/api/tasks' with "
                         "query {\"folder\": \"Inbox\", \"q\": \"from:priya\"}. Replace <id> parts with real ids. "
                         "Read-only: it can never change data. Large results are cut, so use filters."),
         "handler": tool_ats_read,

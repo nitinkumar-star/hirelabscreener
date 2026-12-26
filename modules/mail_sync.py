@@ -70,6 +70,11 @@ def migrate(conn):
         alerted_at TEXT DEFAULT '',
         PRIMARY KEY (company_id, user_id)
     )''')
+    try:
+        from modules.mail_light import INDEX_SQL
+        conn.execute(INDEX_SQL)
+    except Exception as e:
+        print('[mail-sync] people index: %s' % e)
     conn.commit()
 
 
@@ -472,7 +477,7 @@ def connect():
         pass
     reset(oid, sync_uid)
     _start_bg(oid, sync_uid)
-    checks.append({'name': 'First sync', 'ok': True, 'detail': 'Started — mail appears in the Email Box in a minute or two'})
+    checks.append({'name': 'First sync', 'ok': True, 'detail': 'Started — replies from candidates and clients appear on their profiles'})
     try:
         core.log_activity('mail_connect', 'Connected %s mailbox %s' % (box, em))
     except Exception:
