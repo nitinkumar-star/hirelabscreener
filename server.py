@@ -9259,8 +9259,30 @@ _EMBED_PERMANENT_MARKERS = (
 )
 
 def _is_retryable_embed_error(err):
+    if _embed_guard.is_no_balance(err):      # HTTP 402: only a payment fixes it
+        return False
     e = str(err or '').upper()
     return not any(m in e for m in _EMBED_PERMANENT_MARKERS)
+
+
+from modules import embed_guard as _embed_guard
+
+
+def _embed_account():
+    """The embedding account of the current (or pinned) company, for embed_guard."""
+    return _embed_guard.account(get_setting('embedding_api_key', ''),
+                                get_setting('embedding_base_url', '') or 'https://api.jina.ai/v1')
+
+
+def _pause_embed_jobs(conn, company_id, err):
+    """No balance: all waiting jobs of this company wait together. No retry is
+    used up and no new job rows are made; one probe runs when the pause ends."""
+    nxt = (_ist_now() + datetime.timedelta(seconds=_embed_guard.PAUSE_BACKGROUND)).isoformat(timespec='seconds')
+    conn.execute("UPDATE embedding_jobs SET status='retrying', last_error=?, next_attempt_at=? "
+                 "WHERE status IN ('pending','retrying','processing') "
+                 "AND candidate_id IN (SELECT id FROM candidates WHERE owner_id=?)", (str(err)[:500], nxt, company_id))
+    conn.commit()
+    print('[embed-queue] account of company %s has no balance: jobs paused' % company_id)
 
 
 def _embed_backoff_seconds(retry_count):
@@ -9347,6 +9369,9 @@ def _process_job(conn, job, api_key):
 
     # failed — decide retry vs give up
     err = res.get('error', 'unknown error')
+    if _embed_guard.is_no_balance(err):
+        _pause_embed_jobs(conn, int(c['owner_id'] or 0), err)
+        return 'paused'
     if _is_retryable_embed_error(err) and (job['retry_count'] + 1) <= job['max_retries']:
         rc = job['retry_count'] + 1
         nxt = (_ist_now() + datetime.timedelta(seconds=_embed_backoff_seconds(rc))).isoformat(timespec='seconds')
@@ -9866,6 +9891,14 @@ def mandate_jd_text(m, for_embedding=False):
 
 
 def _store_mandate_vec(conn, mid, vec, txt, status, duration_ms=0):
+    if status == 'failed':
+        # keep the last good vector: Matching Candidates can still use it, and a
+        # provider outage must not erase work that was already paid for
+        n = conn.execute("UPDATE mandate_vectors SET status='failed', embedded_at=? "
+                         "WHERE mandate_id=? AND embedding_vec IS NOT NULL", (ts(), mid)).rowcount
+        if n:
+            conn.commit()
+            return
     dim = len(vec) if isinstance(vec, list) else 0
     blob = _vec_to_blob(vec) if (status == 'completed' and vec) else None
     conn.execute(
@@ -9911,17 +9944,25 @@ def embed_mandate_jd(conn, m, api_key):
 def _backfill_mandate_jd(conn, cap, api_key):
     """Background pass: embed mandates that have no current JD vector. Enabled by
     default (mandates are few); gate with jd_embed_enabled=0 to disable."""
-    if not _jd_cfg_enabled() or not api_key:
+    if not _jd_cfg_enabled():
         return 0
     try:
+        # a JD that just failed waits an hour instead of being sent every sweep
+        wait = (_ist_now() - datetime.timedelta(hours=1)).isoformat(timespec='seconds')
         rows = conn.execute(
             "SELECT m.* FROM mandates m WHERE m.id NOT IN ("
-            "  SELECT mandate_id FROM mandate_vectors WHERE status='completed' AND embedding_text_version=?"
-            ") LIMIT ?", (JD_TEXT_TEMPLATE, cap)).fetchall()
+            "  SELECT mandate_id FROM mandate_vectors WHERE (status='completed' AND embedding_text_version=?)"
+            "     OR (status='failed' AND COALESCE(embedded_at,'')>=?)"
+            ") LIMIT ?", (JD_TEXT_TEMPLATE, wait, cap)).fetchall()
         n = 0
         for m in rows:
-            embed_mandate_jd(conn, m, api_key)
-            n += 1
+            # each company's own key, like the candidate jobs
+            with tenant_pin(int(m['owner_id'] or 0) or None):
+                key = get_setting('embedding_api_key') or api_key
+                if not key or _embed_guard.paused(_embed_account()):
+                    continue
+                embed_mandate_jd(conn, m, key)
+                n += 1
         if n:
             print(f'[embed-jd] embedded {n} mandate JD(s)')
         return n
@@ -10033,6 +10074,10 @@ def _embedding_worker_loop():
                 _time.sleep(30)  # nothing to do without a key
                 continue
 
+            if _embed_guard.take_recovered():       # paid / new key: do not wait for the pause to end
+                conn.execute("UPDATE embedding_jobs SET next_attempt_at=? WHERE status='retrying'", (ts(),))
+                conn.commit()
+
             interval = max(0, _embed_cfg('embed_interval_ms')) / 1000.0
             processed = 0
             for _ in range(_embed_cfg('embed_batch_per_cycle')):
@@ -10040,7 +10085,12 @@ def _embedding_worker_loop():
                 if not job:
                     break
                 try:
-                    with tenant_pin(_job_company(conn, job) or None):
+                    jco = _job_company(conn, job)
+                    with tenant_pin(jco or None):
+                        off = _embed_guard.paused(_embed_account())
+                        if off:
+                            _pause_embed_jobs(conn, jco, off)
+                            continue
                         _process_job(conn, job, get_setting('embedding_api_key') or api_key)
                 except Exception as je:
                     # never let one bad job kill the worker
@@ -18065,6 +18115,11 @@ def _embed_texts(texts):
     base = (get_setting('embedding_base_url', 'https://api.jina.ai/v1') or 'https://api.jina.ai/v1').rstrip('/')
     model = get_setting('embedding_model', 'jina-embeddings-v3') or 'jina-embeddings-v3'
     import requests as _rq
+    acc = _embed_guard.account(key, base)
+    off = _embed_guard.paused(acc, _embed_guard.PAUSE_USER)
+    if off:                                       # no balance a moment ago: do not call again yet
+        _LAST_EMBED_ERROR = off
+        return None
     out = []
     B = 64
     for i in range(0, len(texts), B):
@@ -18075,6 +18130,7 @@ def _embed_texts(texts):
                          json={'model': model, 'input': batch}, timeout=90)
             if r.status_code != 200:
                 _LAST_EMBED_ERROR = f'HTTP {r.status_code} from {base}/embeddings (model={model}): {r.text[:220]}'
+                _embed_guard.note(acc, _LAST_EMBED_ERROR)
                 return None
             data = r.json().get('data', [])
             if not data:
@@ -18085,6 +18141,7 @@ def _embed_texts(texts):
             _LAST_EMBED_ERROR = f'request to {base} failed: {str(e)[:200]}'
             return None
     _LAST_EMBED_ERROR = ''
+    _embed_guard.ok(acc)
     return out
 
 

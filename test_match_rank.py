@@ -57,12 +57,12 @@ def test_over_budget_is_out_but_slightly_over_is_a_flag():
     assert not e['out_of_range'] and 'expects 30 LPA' in e['flags'] and e['parts']['ctc'] == 70
 
 
-def test_unknown_fields_are_left_out_not_punished():
+def test_unknown_fields_stay_visible_but_rank_below_a_complete_profile():
     r = run(person(experience=0, ctc_current=0, location=''), spec())
     assert r['parts']['exp'] is None and r['parts']['ctc'] is None and r['parts']['location'] is None
     assert not r['out_of_range']
     full = run(person(), spec())
-    assert r['score'] == full['parts']['role']                # only the role part is left to weigh
+    assert r['score'] < full['score'] and 'check details' in r['flags']     # v3: an empty field counts low
     # a job with no limits does not judge them at all
     free = run(person(experience=30, ctc_current=90), spec(m={'exp_min': 0, 'exp_max': 0, 'ctc_max': 0, 'location': ''}))
     assert not free['out_of_range'] and free['parts']['exp'] is None and free['parts']['location'] is None

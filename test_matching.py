@@ -96,7 +96,8 @@ def test_mandate_matching_ranks_by_vector_and_dedupes(srv):
     ids = [x['id'] for x in r['results']]
     assert C3 not in ids                                   # already in this job
     assert C_O not in ids                                  # other agency never
-    assert C5 not in ids                                   # no vector -> cannot be ranked
+    c5 = next(x for x in r['results'] if x['id'] == C5)     # v3: no vector -> still listed
+    assert c5['vector_score'] is None and c5['parts']['role'] is None and 'no AI score yet' in c5['why']
     assert len({C1, C6} & set(ids)) == 1                   # same person (same phone) shown once
     assert ids.index(C2) > ids.index(C1 if C1 in ids else C6) and ids[-1] == C4   # cosine order
     by = {x['id']: x for x in r['results']}
@@ -357,7 +358,7 @@ def test_ai_check_blends_and_is_cached(ranked, monkeypatch):
     assert res[G_UNK]['score'] <= 44 and res[G_OK]['score'] > res[G_UNK]['score']
     # a changed profile voids that person's check; the others stay
     conn = ranked.get_db()
-    conn.execute("UPDATE candidates SET designation='Solar Sales Engineer' WHERE id=?", (G_UNK,)); conn.commit(); conn.close()
+    conn.execute("UPDATE candidates SET designation='Sr. Solar Design Engineer' WHERE id=?", (G_UNK,)); conn.commit(); conn.close()
     res = {x['id']: x for x in a.get(f'/api/match/mandate/{M_LIM}/candidates').get_json()['results']}
     assert 'ai' not in res[G_UNK] and res[G_OK]['ai']['verdict'] == 'open'
     # a changed job voids all of them

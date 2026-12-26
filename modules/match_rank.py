@@ -1,56 +1,52 @@
 """
-Matching Candidates — the score behind the tab (Dec 2026)
+Matching Candidates — the score behind the tab (v3, Dec 2026)
 
-Before this, the tab ranked people by ONE number: cosine similarity between a
-candidate's vector and the JD vector. That number says "this profile reads like
-this JD", not "this person fits this job", so the tab showed people far outside
-the experience band, over budget, in the wrong city, or carrying the very words
-the boolean string excluded.
+One question: which people already in the ATS should a recruiter call for this
+job? Every person the user may see is scored; the AI vector is ONE part of the
+score, not the way in, so the tab also works with no vector and no AI account.
 
-Now the vector only RETRIEVES (the closest few hundred people). The ranking is
-one score built from parts the recruiter can read:
+Order of the list
+    tier 0   same function as the job, from the person's CURRENT role
+    tier 1   nearby function (marked), or a role that does not say its function
+    out      a hard miss (listed only on request, always with the reason)
+  inside a tier: by score.
 
-    role     (40)  how far above the database average this profile sits for
-                   this JD (vector z-score), +10 when the designation is one of
-                   the job's fitting titles
-    skills   (25)  share of the job's CORE items (job breakdown, else must-have
-                   skills, plus every AND-group of the boolean) found in the
-                   profile or resume text, synonyms included
-    exp      (15)  experience against the job's band
-    ctc      (10)  current CTC against the budget
-    location (10)  current / preferred city against the job's cities
+Score (0-100)
+    function (22)  same 100, nearby 55, not stated 45
+    skills   (20)  the job's CORE items, with part credit (words, skill dictionary)
+    ai       (15)  vector similarity against the database average; left out when absent
+    exp      (10)  experience against the job's band
+    location (10)  city, else state
+    company  (10)  target / acceptable / other
+    title    (8)   how close the designation is to the job's fitting titles
+    ctc      (5)   current CTC against the budget
 
-A part that cannot be judged (no limit on the job, or the candidate's field is
-empty) is left out of the weighting instead of being guessed, and shown as "?".
+A part the JOB does not ask for is left out of the weighting. A field the PERSON
+has empty is shown as "?", counted low (UNKNOWN) and flagged "check details", so
+a thin profile stays visible but does not outrank a strong complete one.
 
-Hard misses mark the person OUT OF RANGE (hidden by default, never deleted):
-experience far outside the band, CTC more than 10% over budget, current
-company on the avoid list, an excluded boolean term in the current role or
-skills, or a rejection by this same client before.
+Hard misses: another function (stated in the current title), experience far
+outside the band, CTC more than 20% over budget (listed on request), current
+company on the avoid list or the client itself, an excluded term in the current
+title or company, or a rejection by this same client before.
 
-Pure functions only (no database, no Flask), unit tested in test_match_rank.py.
+Company, city and function names are read by modules/match_text.py, shared with
+the Naukri Screener. Pure functions only (no database, no Flask), unit tested in
+test_match_rank.py and test_match_audit.py.
 """
 
 import math
 import re
 
-WEIGHTS = {'role': 40, 'skills': 25, 'exp': 15, 'ctc': 10, 'location': 10}
+from modules import match_text as mt
+
+WEIGHTS = {'function': 22, 'skills': 20, 'role': 15, 'exp': 10, 'location': 10, 'company': 10, 'title': 8, 'ctc': 5}
+UNKNOWN = 40          # what an empty field on the person counts for
+OVER_OK = 1.2         # up to 20% over budget stays in the list (owner's decision, Dec 2026)
+FIT_AT = 55           # over-budget people at or above this are offered: "N people fit but are over budget"
+SKILL_HIT = 60        # an item counts as found from this credit on
 OUT_CAP = 44          # an out-of-range person never scores above this
 AI_WEIGHT = 0.6       # once the AI has checked a person, its score carries 60%
-
-_ANY_LOC = {'anywhere', 'any', 'pan india', 'all india', 'india', 'remote', 'any location', 'open to relocate',
-            'willing to relocate', 'relocate', 'flexible'}
-# one name per city, so "Bengaluru" matches "Bangalore" and NCR covers its cities
-_CITY = {
-    'bengaluru': 'bangalore', 'blr': 'bangalore',
-    'gurugram': 'gurgaon', 'ggn': 'gurgaon',
-    'bombay': 'mumbai', 'navi mumbai': 'mumbai', 'thane': 'mumbai',
-    'madras': 'chennai', 'calcutta': 'kolkata', 'poona': 'pune', 'pimpri': 'pune', 'chinchwad': 'pune',
-    'baroda': 'vadodara', 'trivandrum': 'thiruvananthapuram', 'cochin': 'kochi', 'vizag': 'visakhapatnam',
-    'secunderabad': 'hyderabad', 'new delhi': 'delhi', 'greater noida': 'noida',
-}
-_NCR = {'delhi', 'noida', 'gurgaon', 'faridabad', 'ghaziabad', 'ncr', 'delhi ncr'}
-
 
 # ── text helpers ─────────────────────────────────────────────────────────
 def tokens(text):
@@ -62,12 +58,32 @@ class Haystack:
 
     def __init__(self, text):
         self.s = ' ' + ' '.join(tokens(text)) + ' '
+        self._stems = None
+        self._set = None
 
     def has(self, phrase):
         want = tokens(phrase)
         if not want:
             return False
         return (' ' + ' '.join(want) + ' ') in self.s
+
+    def has_norm(self, phrase):
+        """has() for a phrase that is already normalised; a plural counts too."""
+        if self._set is None:
+            self._set = set(self.s.split())
+        first, _sp, rest = phrase.partition(' ')
+        if not rest:
+            return first in self._set or (first + 's') in self._set
+        # the set look-up skips nearly every search through the long resume text
+        return first in self._set and ((' ' + phrase + ' ') in self.s or (' ' + phrase + 's ') in self.s)
+
+    @property
+    def stems(self):
+        if self._stems is None:
+            if self._set is None:
+                self._set = set(self.s.split())
+            self._stems = {_stem(w) for w in self._set}
+        return self._stems
 
 
 def _num(v):
@@ -95,13 +111,67 @@ def _list(v):
     return [x.strip() for x in re.split(r'[,;\n]', s) if x.strip()]
 
 
-def city(name):
-    n = ' '.join(tokens(name))
-    return _CITY.get(n, n)
+city, split_places = mt.city, mt.split_places
 
 
-def split_places(text):
-    return [p for p in (x.strip() for x in re.split(r'[,;/|]|\band\b|\bor\b', str(text or ''), flags=re.I)) if p]
+# ── skills with part credit ──────────────────────────────────────────────
+# words that say nothing about WHICH skill an item asks for
+_FILLER = set('a an the of in on to for with and or by from at as is etc sales sale sell selling skill skills knowledge '
+              'experience management manager handling good strong work working ability field solution solutions product '
+              'products promotion generation target targets order orders relevant related using understanding exposure '
+              'expertise proficiency hands proven background industry'.split())
+
+
+def _stem(w):
+    if len(w) > 4 and w.endswith('ies'):
+        return w[:-3] + 'y'
+    return w[:-1] if len(w) > 3 and w.endswith('s') and not w.endswith('ss') else w
+
+
+def _base():
+    import skill_taxonomy
+    return skill_taxonomy.BASE
+
+
+def _dictionary_keys(phrases):
+    hay = Haystack(' ; '.join(phrases))
+    return [k for k, v in _base().items() if any(hay.has_norm(' '.join(tokens(a))) for a in v['aliases'])]
+
+
+def _prepare(item):
+    """Pre-computes, once per job, what part credit needs for one core item."""
+    base = _base()
+    want = {}
+    for k in _dictionary_keys(item['any']):
+        for near, credit in [(k, 1.0)] + sorted((base[k].get('near') or {}).items()):
+            if near in base:
+                want.setdefault(k, []).append((credit, [' '.join(tokens(a)) for a in base[near]['aliases']]))
+    item['_keys'] = want
+    item['_words'] = []
+    for p in item['any']:
+        ws = {_stem(t) for t in tokens(p) if t not in _FILLER and len(t) > 1}
+        if len(ws) >= 2:
+            item['_words'].append(ws)
+    return item
+
+
+def item_credit(item, hay):
+    """0-100 for one core item. A full phrase is 100. Else the better of:
+    the skill dictionary (the item's skills or their nearby skills), and the
+    share of the item's important words that are present (half or more)."""
+    if any(hay.has(p) for p in item['any']):
+        return 100
+    best = 0.0
+    if item.get('_keys'):
+        got = []
+        for opts in item['_keys'].values():
+            got.append(max((c for c, al in opts if any(hay.has_norm(a) for a in al)), default=0.0))
+        best = 0.6 * max(got) + 0.4 * sum(got) / len(got)
+    for ws in item.get('_words') or ():
+        share = sum(1 for w in ws if w in hay.stems) / len(ws)
+        if share >= 0.5:
+            best = max(best, 0.9 * share)
+    return int(round(100 * best))
 
 
 # ── the job, read once per request ───────────────────────────────────────
@@ -120,7 +190,8 @@ def job_spec(m, breakdown=None, bool_groups=None, bool_excluded=None, must_have=
     exp_max = _num(g('exp_max')) or _num(lim.get('exp_max'))
     ctc_max = _num(g('ctc_max')) or _num(lim.get('ctc_max'))
     locs = split_places(g('location')) or [str(x) for x in (lim.get('locations') or []) if str(x).strip()]
-    any_loc = not locs or any(' '.join(tokens(l)) in _ANY_LOC for l in locs)
+    places = mt.Places(locs)
+    any_loc = not places or places.any
 
     # CORE items: each is a list of phrases, any one of which satisfies it
     items = []
@@ -141,16 +212,18 @@ def job_spec(m, breakdown=None, bool_groups=None, bool_excluded=None, must_have=
             continue
         seen.add(label.lower())
         items.append({'label': label, 'any': grp})
-    companies = bd.get('companies') if isinstance(bd.get('companies'), dict) else {}
+    client = str(g('client') or '').strip()
+    companies = mt.resolve_companies(bd.get('companies'), client)
+    titles = [str(x).strip() for x in (bd.get('titles') or []) if str(x).strip()]
+    role = str(g('role') or '').strip()
     return {
         'exp_min': exp_min, 'exp_max': exp_max, 'ctc_max': ctc_max,
-        'locations': [] if any_loc else locs, 'cities': set() if any_loc else {city(l) for l in locs},
-        'items': items[:15],
+        'locations': [] if any_loc else locs, 'places': mt.Places('') if any_loc else places,
+        'items': [_prepare(i) for i in items[:15]],
         'excluded': [str(x).strip() for x in (bool_excluded or []) if str(x).strip()],
-        'titles': [str(x).strip() for x in (bd.get('titles') or []) if str(x).strip()],
-        'target': [str(x).strip() for x in (companies.get('target') or []) if str(x).strip()],
-        'avoid': [str(x).strip() for x in (companies.get('avoid') or []) if str(x).strip()],
-        'client': str(g('client') or '').strip(),
+        'titles': titles, 'fit_titles': titles or ([role] if role else []),
+        'target': companies['target'], 'ok': companies['ok'], 'avoid': companies['avoid'], 'group': companies['group'],
+        'client': client, 'function': mt.function_of_job(role, titles),
     }
 
 
@@ -202,23 +275,61 @@ def _ctc_part(ctc, expected, spec):
         return 100, ''
     if ctc <= cmax * 1.1:
         return 60, 'CTC slightly above budget'
+    if ctc <= cmax * OVER_OK:
+        return 40, 'over budget by %d%% (%g LPA)' % (round((ctc / cmax - 1) * 100), ctc)
     return 0, 'over budget (%g LPA)' % ctc
 
 
 def _loc_part(loc, pref, spec):
-    if not spec['cities']:
+    job = spec['places']
+    if not job:
         return None, ''
-    have = split_places(loc) + split_places(pref)
-    if not have:
+    have, want = mt.Places(loc), mt.Places(pref)
+    if have.any and not (have.cities or have.states):      # "India" as the CURRENT place is no place
+        have.any = False
+    got = [x for x in (mt.place_fit(have, job), mt.place_fit(want, job)) if x is not None]
+    if not got:
         return None, 'location not known'
-    norm = {city(h) for h in have}
-    if any(' '.join(tokens(h)) in _ANY_LOC for h in have):
-        return 100, ''
-    if norm & spec['cities']:
-        return 100, ''
-    if (norm & _NCR) and (spec['cities'] & _NCR):
-        return 100, ''
-    return 30, 'relocation'
+    best = max(got)
+    return best, {100: '', 60: 'same state'}.get(best, 'relocation')
+
+
+_LEVEL = set('sr senior jr junior assistant asst deputy dy associate lead head chief executive officer engineer specialist '
+             'manager agm dgm gm vp i ii iii of the and for in'.split())
+
+
+def _title_part(designation, spec):
+    """(0-100, best fitting title). Full phrase 100; else shared words, where the
+    words that say what the job is count double against level words."""
+    if not spec['fit_titles']:
+        return None, ''
+    have = {_stem(t) for t in tokens(designation)}
+    if not have:
+        return None, ''
+    hay, best, name = Haystack(designation), 0.0, ''
+    for t in spec['fit_titles']:
+        if hay.has(t):
+            return 100, t
+        ws = {_stem(w) for w in tokens(t)}
+        wt = lambda w: 0.5 if w in _LEVEL else 1.0
+        tot = sum(wt(w) for w in ws)
+        core = [w for w in ws if w not in _LEVEL]
+        sh = sum(wt(w) for w in ws & have) / tot if tot and any(w in have for w in core) else 0.0
+        if sh > best:
+            best, name = sh, t
+    return int(round(95 * best)), (name if best >= 0.6 else '')
+
+
+def _function_part(c, designation, spec):
+    """(points or None, person's function, how it was read, relation)"""
+    fn, how = mt.function_of_title(designation), 'title'
+    if not fn:
+        tags = _list(c('function_tags')) + _list(c('role_family'))
+        fn = mt.function_from_profile(tags, _list(c('key_skills')) + _list(c('key_skill_tags')), c('career_summary'))
+        how = 'profile' if fn else ''
+    rel = mt.relation(fn, spec['function'])
+    pts = None if not spec['function'] else {'same': 100 if how == 'title' else 85, 'nearby': 55, 'other': 15}.get(rel, 45)
+    return pts, fn, how, rel
 
 
 def score(c, spec, sim, mean, std, text=''):
@@ -231,9 +342,9 @@ def score(c, spec, sim, mean, std, text=''):
         except (IndexError, KeyError, TypeError):
             return None
         return v
+    get = lambda k: g(k) if g(k) is not None else ''
     designation, company = str(g('designation') or ''), str(g('company') or '')
-    current = Haystack(' '.join([designation, company, ' '.join(_list(g('key_skills'))),
-                                 ' '.join(_list(g('key_skill_tags')))]))
+    current = Haystack(designation + ' ' + company)
     whole = Haystack(' '.join([designation, company, str(g('career_summary') or ''),
                                ' '.join(_list(g('key_skills'))), ' '.join(_list(g('secondary_skills'))),
                                ' '.join(_list(g('key_skill_tags'))), ' '.join(_list(g('domain_tags'))),
@@ -242,23 +353,28 @@ def score(c, spec, sim, mean, std, text=''):
     flags, hard = [], []
     parts = {}
 
-    # role (vector, calibrated) + fitting title
-    role = role_part(sim, mean, std)
-    title_hit = next((t for t in spec['titles'] if Haystack(designation).has(t)), '')
-    if title_hit:
-        role = min(100, role + 10)
-    parts['role'] = role
+    # function, from the current role
+    parts['function'], fn, how, rel = _function_part(get, designation, spec)
+    job_fn, wrong_fn = mt.FUNCTIONS.get(spec['function'], ''), ''
+    if rel == 'nearby':
+        flags.append('nearby function: ' + mt.FUNCTIONS[fn])
+    elif rel == 'other' and how == 'title':
+        wrong_fn = 'Works in %s; this job needs %s' % (mt.FUNCTIONS[fn], job_fn)
+    elif rel == 'other':
+        flags.append('looks like %s, check' % mt.FUNCTIONS[fn])
+    tier = 0 if rel == 'same' or not spec['function'] else 1
+
+    # AI similarity (None: no vector for the person or the job)
+    parts['role'] = role_part(sim, mean, std) if sim is not None else None
+    parts['title'], title_hit = _title_part(designation, spec)
 
     # skills
+    found = []
     if spec['items']:
-        hit, missing = 0, []
-        for it in spec['items']:
-            if any(whole.has(p) for p in it['any']):
-                hit += 1
-            else:
-                missing.append(it['label'])
-        parts['skills'] = int(round(100.0 * hit / len(spec['items'])))
-        skills = {'hit': hit, 'total': len(spec['items']), 'missing': missing[:6]}
+        credit = [(item_credit(it, whole), it['label']) for it in spec['items']]
+        found = [l for c_, l in credit if c_ >= SKILL_HIT]
+        parts['skills'] = int(round(sum(c_ for c_, _l in credit) / float(len(credit))))
+        skills = {'hit': len(found), 'total': len(credit), 'missing': [l for c_, l in credit if c_ < SKILL_HIT][:6]}
     else:
         parts['skills'] = None
         skills = None
@@ -275,25 +391,35 @@ def score(c, spec, sim, mean, std, text=''):
     parts['ctc'], n = _ctc_part(ctc, expected, spec)
     if n:
         flags.append(n)
+    over = ''
     if parts['ctc'] == 0:
-        hard.append('Current CTC %g LPA is over the %g LPA budget' % (ctc, spec['ctc_max']))
+        over = 'Current CTC %g LPA is over the %g LPA budget' % (ctc, spec['ctc_max'])
 
     parts['location'], n = _loc_part(g('location'), g('preferred_location'), spec)
     if n:
         flags.append(n)
 
     # companies
-    cur_co = Haystack(company)
-    if any(cur_co.has(a) for a in spec['avoid']):
-        hard.append('Current company %s is on the avoid list' % company)
-    target = any(cur_co.has(t) for t in spec['target'])
+    target = group = False
+    if company:
+        if spec['client'] and mt.same_company(company, spec['client']):
+            hard.append('Works at the client (%s)' % company)
+        elif any(mt.same_company(company, a) for a in spec['avoid']):
+            hard.append('Current company %s is on the avoid list' % company)
+        target = any(mt.same_company(company, t) for t in spec['target'])
+        group = any(mt.same_company(company, t) for t in spec['group'])
+    if spec['target'] or spec['ok']:
+        parts['company'] = None if not company else 100 if target else \
+            70 if any(mt.same_company(company, o) for o in spec['ok']) else 40
+    else:
+        parts['company'] = None
+    if group:
+        flags.insert(0, "client's group: check")
     if target:
         flags.insert(0, 'target co.')
-    if spec['client'] and cur_co.has(spec['client']):
-        flags.append('works at the client')
 
-    # excluded boolean terms: only the CURRENT role / skills count; an old job
-    # mentioned deep in the resume is a flag, not a miss
+    # excluded boolean terms: hard only in the current title / company; a skill
+    # such as "sales to EPC" or an old job in the resume is a flag, not a miss
     for term in spec['excluded']:
         if current.has(term):
             hard.append('Has "%s", which this job excludes' % term)
@@ -302,25 +428,72 @@ def score(c, spec, sim, mean, std, text=''):
             flags.append('mentions %s' % term)
             break
 
-    # weighted total over the parts that could be judged
+    # empty fields: count low, say so
+    asked = {'exp': spec['exp_min'] or spec['exp_max'], 'ctc': spec['ctc_max'], 'location': spec['places'],
+             'company': spec['target'] or spec['ok'], 'title': spec['fit_titles']}
+    blank = [k for k, a in asked.items() if a and parts.get(k) is None]
+    if len(blank) >= 2 or not designation:
+        flags.append('check details')
+
+    # weighted total over what the job asks for
     tot = wsum = 0.0
     for k, w in WEIGHTS.items():
-        if parts.get(k) is not None:
-            tot += parts[k] * w
+        v = parts.get(k)
+        if v is None and k in blank:
+            v = UNKNOWN
+        if v is not None:
+            tot += v * w
             wsum += w
-    final = tot / wsum if wsum else 0.0
-    if target:
-        final += 5
-    final = max(0.0, min(100.0, final))
-    if hard:
-        final = min(final, OUT_CAP)
+    full = max(0.0, min(100.0, tot / wsum if wsum else 0.0))
+    if wrong_fn:
+        hard.append(wrong_fn)
+    only_over = bool(over) and not hard
+    if over:
+        hard.append(over)
+    final = min(full, OUT_CAP) if hard else full
     seen, fl = set(), []
     for f in flags:
         if f.lower() not in seen:
             seen.add(f.lower())
             fl.append(f)
     return {'score': round(final, 1), 'rule_score': round(final, 1), 'parts': parts, 'skills': skills,
-            'flags': fl[:5], 'out_of_range': bool(hard), 'why_out': hard[:3], 'title_fit': title_hit}
+            'flags': fl[:6], 'out_of_range': bool(hard), 'why_out': hard[:3], 'title_fit': title_hit,
+            'tier': tier, 'function': mt.FUNCTIONS.get(fn, ''), 'function_match': rel,
+            'over_budget_fit': only_over and full >= FIT_AT, 'full_score': round(full, 1),
+            'why': _why(designation, company, fn, how, rel, target, title_hit, found, skills, exp, ctc, parts, sim)}
+
+
+def _why(designation, company, fn, how, rel, target, title_hit, found, skills, exp, ctc, parts, sim):
+    """One short line: why this person is on the list."""
+    bits = []
+    if fn:
+        bits.append(mt.FUNCTIONS[fn] + {'same': ' now', 'nearby': ' now (nearby function)'}.get(rel, '')
+                    + ('' if how == 'title' else ', read from the profile'))
+    elif designation:
+        bits.append('function not clear from "%s"' % designation[:40])
+    if company:
+        bits.append(('at target company ' if target else 'at ') + company[:40])
+    if title_hit:
+        bits.append('title fits' if parts['title'] >= 95 else 'title close to "%s"' % title_hit[:40])
+    if skills:
+        bits.append('%d of %d core skills%s' % (skills['hit'], skills['total'], (': ' + found[0][:40]) if found else ''))
+    if exp and parts['exp'] == 100:
+        bits.append('%g yrs fits' % exp)
+    if ctc and parts['ctc'] == 100:
+        bits.append('in budget')
+    if parts['location'] == 100:
+        bits.append('right location')
+    if sim is None:
+        bits.append('no AI score yet')
+    return ' \u00b7 '.join(bits)
+
+
+def include_over_budget(row):
+    """The recruiter chose to see people who fit but cost more: back in range, flagged."""
+    if row.get('over_budget_fit') and row['out_of_range']:
+        row.update(out_of_range=False, score=row['full_score'], rule_score=row['full_score'], over_budget=True)
+        row['flags'] = ['over budget'] + row['flags']
+    return row
 
 
 def apply_ai(row, ai):
@@ -346,6 +519,7 @@ def penalise(row, points, flag):
 def mark_out(row, why):
     row['out_of_range'] = True
     row['why_out'] = (row.get('why_out') or []) + [why]
+    row['over_budget_fit'] = False
     row['score'] = min(row['score'], OUT_CAP)
     row['rule_score'] = min(row['rule_score'], OUT_CAP)
     return row
