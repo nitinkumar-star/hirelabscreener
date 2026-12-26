@@ -28,7 +28,6 @@ Routes (company admins only)
   GET  /api/sa/mandate/<id>                  the screen (?analysis_id=)
   GET  /api/sa/mandate/<id>/cvs              CVs that were added, card next to CV (?string_id= &analysis_id= &offset=)
   POST /api/sa/cvs/<link>/result             {"result": "good"|"wrong"|"unsure", "reason"}
-  GET  /api/sa/score-effect                  what the score would do if an earlier job never counted as the current one
   GET  /sa-ui.js                             the screen
 """
 
@@ -616,62 +615,6 @@ def for_mandate(conn, co, mid):
     out['screening'] = {'analysis_id': gid, 'counts': sc.counts(sc.pick()), 'opinions': tally, 'warning': warn, 'note': unknown, 'wrong_skips': wrong,
                         'cv_list': _cv_list(conn, co, sc), 'in_ats': known[:100], 'in_ats_total': len(known)}
     return out
-
-
-_FORCED = re.compile(r'Breaks your rule|CTC above budget \(|Wrong kind of role for this job')
-
-
-@bp.route('/score-effect', methods=['GET'])
-@_admin
-def score_effect(conn, co):
-    """Read only: saved cards that show no current job, and which verdicts would differ if the last job did not count as the current one."""
-    def verdict(cls, base, forced):
-        total = base + cf.COMPANY_POINTS[cls]
-        if forced or cls == 'avoid':
-            return 'skip', min(total, cf.MAYBE_AT - 1)
-        return 'open' if total >= cf.OPEN_AT else 'maybe' if total >= cf.MAYBE_AT else 'skip', total
-
-    lists, seen, moves, rows = {}, set(), {}, []
-    n = dict(cards=0, different_cards=0, no_current_job=0, other_company_class=0, score_changes=0, verdict_changes=0, skipped_by_a_current_company_rule=0)
-    for r in conn.execute('SELECT id, group_id, mandate_id, cards FROM ext_screen_runs WHERE company_id=? ORDER BY id DESC', (co,)):
-        mid = r['mandate_id']
-        if mid not in lists:
-            m = conn.execute('SELECT id, client, role FROM mandates WHERE id=? AND owner_id=?', (mid, co)).fetchone()
-            lists[mid] = (_companies(conn, co, m), m['role'] or '') if m else (None, '')
-        for c in json.loads(r['cards'] or '[]'):
-            n['cards'] += 1
-            text = c.get('card') or ''
-            key = (mid, hashlib.sha1(' '.join(text.split()).encode()).digest())
-            if key in seen or not lists[mid][0]:             # the same card again: only its latest screening
-                continue
-            seen.add(key)
-            n['different_cards'] += 1
-            if not cf.previous_only(text):
-                continue
-            n['no_current_job'] += 1
-            reason, parts = str(c.get('reason') or ''), c.get('parts') or {}
-            by_rule = 'Breaks your rule' in reason and 'current' in reason.lower()
-            n['skipped_by_a_current_company_rule'] += by_rule
-            a, b = cf.company_class(text, lists[mid][0]), cf.company_class(text, lists[mid][0], last_job_is_past=True)
-            n['other_company_class'] += a[0] != b[0]
-            if a[0] == b[0] and not by_rule:
-                continue
-            old = new = None
-            if parts:
-                base, forced = sum(v for k, v in parts.items() if k != 'company'), bool(_FORCED.search(reason))
-                # role, domain and core are stored as marks: turn them into points as combine() does
-                base += (parts.get('role') or 0) * 6 + (parts.get('domain') or 0) * 5 + (parts.get('core') or 0) * 5
-                old, new = verdict(a[0], base, forced), verdict(b[0], base, forced)
-                n['score_changes'] += old[1] != new[1]
-                if old[0] != new[0]:
-                    n['verdict_changes'] += 1
-                    k = '%s to %s' % (old[0], new[0])
-                    moves[k] = moves.get(k, 0) + 1
-            if by_rule or (old and old[0] != new[0]):
-                rows.append({'analysis_id': r['group_id'], 'job': lists[mid][1], 'name': str(c.get('name') or '')[:80], 'last_job': ra_people.person_of(c)['company'],
-                             'was': '%s %s' % (c.get('verdict'), c.get('score')), 'now': '%s %s' % old if old else '', 'would_be': '%s %s' % new if new else '',
-                             'by_rule': by_rule, 'ai_reason': reason[:160]})
-    return dict(n, verdicts=moves, examples=rows[:40])
 
 
 @pages.route('/sa-ui.js')

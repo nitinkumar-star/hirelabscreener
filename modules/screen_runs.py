@@ -228,7 +228,7 @@ def _analysis(conn, gid):
 
 SCORING = """Score (0-100) = AI part + code part.
 - AI part: role_fit (0-4) x 7 + domain_fit (0-4) x 6 + core_fit (0-3) x 6  (max 70)
-- Company: target 12, acceptable 7, unknown 4, past avoid-list 3, current avoid-list 0
+- Company: target 12, acceptable 7, unknown 4, past avoid-list 3, current avoid-list 0. A card with only an earlier job has no current company: a past target counts 7
 - Experience vs the job's range: inside 8, just outside 4, far outside 0, no range 6, not read 4
 - CTC vs budget: within 5, up to 10% over 2 (flag), more 0, no budget 4, not read 3
 - Location: matches 5, unknown 3, does not match 1 (flag "relocation")

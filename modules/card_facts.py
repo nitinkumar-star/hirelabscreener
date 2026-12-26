@@ -103,7 +103,7 @@ def current_line(text):
 
 def previous_only(text):
     """True when the card shows an earlier job but no current one. current_line()
-    then returns that earlier job; the screening score still works with it."""
+    then returns that earlier job, so ask this before calling it the current one."""
     lines = [l.strip() for l in str(text or '').split('\n') if l.strip()]
     if any(_LABEL_ONLY.match(l) or _CURRENT.match(l) for l in lines):
         return False
@@ -125,16 +125,15 @@ def _names(lst):
     return [str(x).strip() for x in (lst or []) if str(x or '').strip()]
 
 
-def company_class(text, companies, last_job_is_past=False):
+def company_class(text, companies):
     """('target'|'ok'|'avoid'|'avoid_past'|'', matched_name).
     Avoid counts only when it is the CURRENT employer; a past stint at an
     avoided company is reported as 'avoid_past' (a flag, not a reject).
-    last_job_is_past: a card with only an earlier job has no current employer.
-    The screening does not use this yet; /api/sa/score-effect counts what it would change."""
+    A card with only an earlier job has no current employer: that job is past."""
     companies = mt.resolve_companies(companies)
     cur = current_line(text)
     scope = cur or str(text or '')
-    if last_job_is_past and previous_only(text):
+    if previous_only(text):
         cur, scope = 'none', ''
     for c in _names(companies.get('avoid')):
         if phrase_in(scope, c):
@@ -183,6 +182,7 @@ def card_facts(text, limits=None, companies=None):
         'notice': parse_notice(text),
         'company': cc,
         'company_name': cname,
+        'no_current_job': previous_only(text),
         'location_ok': location_fit(text, limits.get('locations')),
     }
 
@@ -198,6 +198,8 @@ def facts_line(f):
            'avoid_past': 'worked at an avoid company earlier'}.get(f.get('company') or '', '')
     if cls:
         bits.append('%s: %s' % (cls, f.get('company_name') or ''))
+    if f.get('no_current_job'):
+        bits.append('NO CURRENT JOB on the card, the job shown is an EARLIER one: a rule about the current company does not apply to it')
     if f.get('location_ok') is False:
         bits.append('location outside the job locations')
     return 'CODE-READ FACTS: ' + '; '.join(bits)
@@ -293,6 +295,8 @@ def combine(ai, facts, limits, budget_relaxed=False, over_ok=1.1):
         flags.append('over budget (rule allows)')
     if exp_note and exp_note not in flags:
         flags.append(exp_note)
+    if facts.get('no_current_job'):
+        flags.insert(0, 'no current job shown')
     if cc == 'target':
         flags.insert(0, 'target co.')
     seen, fl = set(), []
