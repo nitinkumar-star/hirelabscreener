@@ -18,7 +18,7 @@ RA picks a person who is already in the ATS and writes one line of reason. The r
 | Suggest, take back, RA tab card | yes | no | no |
 | See a suggestion and answer it | all jobs | assigned jobs, and only people they may see | no |
 
-The access rules (`modules/access.py`) did not change. The two buttons use their own route, which works only for an open suggestion of the recruiter's own job.
+This wave did not change the access rules (`modules/access.py`). The two buttons use their own route, which works only for an open suggestion of the recruiter's own job.
 
 ## Files
 - New: `modules/ra_suggest.py`, `test_ra_suggest.py`, this note
@@ -55,4 +55,4 @@ Revert the merge commit on GitHub. The table stays and is not used.
 
 ## Not done, not tested
 - Not tested with live data or the real Claude connector.
-- **Older limit, not changed:** for people in the Central Database who are not suggested by RA, a recruiter gets "Not found" from **+ Add** and **✕** on Matching Candidates, because the access rules block it. Company admins are not affected.
+- Fixed after this wave: a recruiter got "Not found" from **+ Add** and **✕** on Matching Candidates for people in the Central Database. Both now work for the recruiter's own jobs (`modules/access.py`).

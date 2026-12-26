@@ -381,6 +381,10 @@ _HAS_ID = re.compile(r'/\d+(/|$)')
 _POOL_WRITE_OK = re.compile(r'^/api/candidates/\d+/(move|add-to-job)/?$')
 # Writing to someone in your own mailbox (reply, draft) only needs to SEE them.
 _EMAIL_CAND_OK = re.compile(r'^/api/emailbox/(send|draft)/?$')
+# Matching Candidates, "+ Add" and "Not a fit": the recruiter must be able to SEE
+# the person (own jobs or the Central Database). The job in the URL is still
+# checked for writing, so it has to be assigned to them (owner's yes, Dec 2026).
+_MATCH_CAND_OK = re.compile(r'^/api/match/mandate/\d+/(add|feedback)/?$')
 
 # (table, id column, how to reach the mandate)
 _RESOLVE_SQL = {
@@ -506,7 +510,7 @@ def _check_ids(conn, pairs, write, path):
             if not can_see_mandate(conn, ident, write=write):
                 return False
         elif kind == 'candidate':
-            pool_ok = (not write) or bool(_POOL_WRITE_OK.match(path)) or bool(_EMAIL_CAND_OK.match(path))
+            pool_ok = (not write) or any(rx.match(path) for rx in (_POOL_WRITE_OK, _EMAIL_CAND_OK, _MATCH_CAND_OK))
             if not can_see_candidate(conn, ident, write=not pool_ok):
                 return False
         elif not _obj_ok(conn, kind, ident, write, path):
