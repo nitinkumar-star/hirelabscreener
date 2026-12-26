@@ -262,12 +262,12 @@ def test_answers_stay_small_and_without_contacts(srv):
     assert len(set(seen)) == 60
 
 
-REAL = ('%s\n11y 0m\n₹ 11 Lacs\nVerified phone & email\nPune\nCurrent\n%s at Demo Switchgear\nPrevious\nEngineer at Old Demo\nEducation\nB.Tech\nPref. locations\nPune\nMumbai\n+5 more\n'
-        'Key skills\n%s\nMay also know\nCCNA\nHeadline of the card | which is long and has a bar\n3 similar profiles\nSave')
+REAL = ('%s\n11y 0m\n₹ 11 Lacs\nVerified phone & email\nPune\nCurrent\n%s at Demo Switchgear\nPrevious\nEngineer at Old Demo\nEducation\nB.Tech\nPref. locations\nPune, \nMumbai \n+5 more\n'
+        'Key skills\n%s\nMay also know\nCCNA\n|\nNetwork Ad...\nmore\ncandidate default profile\nHeadline | with a bar\nView phone number\nCall candidate\nVerified phone & email\n1,100 similar profiles\nComment\n|\nSave\n12\n3\nCV')
 
 
 def real(name, title, *skills):
-    return REAL % (name, title, '\n'.join(skills))
+    return REAL % (name, title, ' |\n'.join(skills))
 
 
 def test_every_skill_and_city_of_a_real_card_is_read():

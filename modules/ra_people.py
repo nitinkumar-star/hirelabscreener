@@ -111,7 +111,7 @@ def person_of(card):
     return {'name': name, 'name_key': ns.norm_name(name), 'company': clean(f['current_company'] or facts.get('company_name'), 100),
             'title': clean(f['current_title'], 100), 'no_current_job': f['previous_only'], 'previous_company': clean(prev, 100), 'location': clean(f['location'], 80),
             'experience': float(exp) if isinstance(exp, (int, float)) else None,
-            'key_skills': clean(', '.join(f['key_skills']), 300),
+            'key_skills': clean(', '.join(f['key_skills']), 600),
             'card_hash': hashlib.sha1(' '.join(text.lower().split()).encode('utf-8')).hexdigest() if text else ''}
 
 
