@@ -53,6 +53,7 @@ _MODULE_NAMES = [
     'pitch',
     'final_result',    # Pitch tab: resume evidence + call evidence -> one final decision
     'storage_health',
+    'backup_schedule', # Makes the daily backup every day, not only at a server start
     'todo',            # Tasks v2 — Any.do-style to-do engine on the reminders table
     'todo_ai',         # Tasks v2 Wave 5 — smart quick-add, daily plan, morning summary
     'matching',        # vector Job Matching (candidate) + Matching Candidates (mandate)
