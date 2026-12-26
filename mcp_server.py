@@ -96,7 +96,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.10.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.11.0"}
 
 
 class ATSHTTPError(Exception):
@@ -752,6 +752,10 @@ def tool_ra_client_report(mandate_id: int, date_from: str = "", date_to: str = "
     return _ra("GET", f"/api/ra/mandate/{int(mandate_id)}/client-report", params={k: v for k, v in p.items() if v})
 
 
+def tool_ra_research_pack(mandate_id: int):
+    return _ra("GET", f"/api/ra/mandate/{int(mandate_id)}/pack")
+
+
 def tool_ra_string_results(string_id: int):
     return _ra("GET", f"/api/ra/strings/{int(string_id)}")
 
@@ -1275,6 +1279,17 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {
             "mandate_id": {"type": "integer"}, "date_from": {"type": "string", "description": "YYYY-MM-DD. Default: the first activity on the job."},
             "date_to": {"type": "string", "description": "YYYY-MM-DD. Default: today."}}, "required": ["mandate_id"]},
+    },
+    {
+        "name": "ra_research_pack",
+        "description": ("Research Agent: the Research Pack of a mandate. READ THIS FIRST when you start or resume a position, and do not open the company pages "
+                        "of the ATS: it holds, in at most 8,000 characters, the companies and titles of people who do this work with these products (in the ATS and "
+                        "on screened Naukri pages), which companies' people were shortlisted, selected or rejected, companies seen that are not on the job's list, "
+                        "the best and weakest strings, and what is untried. 'missing' says what is not known: tell the user, never fill it by guessing. 'left_out' "
+                        "says how many lines were cut. It has no names of people. Company admins only. Source: GET /api/ra/mandate/<id>/pack."),
+        "handler": tool_ra_research_pack,
+        "annotations": {"title": "Read the Research Pack", "readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {"mandate_id": {"type": "integer"}}, "required": ["mandate_id"]},
     },
     {
         "name": "ra_create_string",
