@@ -6354,6 +6354,7 @@ function _ebHeader(active){
     +'<div class="w1-acct-menu w2-ebmenu" role="menu">'
     +'<button role="menuitem" onclick="this.parentElement.classList.remove(\'open\');openSignatureEditor()">Signature</button>'
     +'<button role="menuitem" title="Test email sending and receiving" onclick="this.parentElement.classList.remove(\'open\');openEmailSelfTest()">Self-Test</button>'
+    +'<button role="menuitem" onclick="location.href=\'/admin/email-cleanup\'">Clean up old emails</button>'
     +'</div></div>')+'</div></div>';
 }
 async function renderEmailBox(){

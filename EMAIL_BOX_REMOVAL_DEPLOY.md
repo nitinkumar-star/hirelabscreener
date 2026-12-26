@@ -29,8 +29,8 @@ Two consequences to know:
 Database: one new index, `idx_emails_people`. No table or column is dropped or changed. The index is built at the
 first start, which can take a little longer than usual.
 
-The old inbox routes and `mail_mirror`, `mail_power`, `mail_diag` stay in the code until step 2, so rolling
-back is simple. No screen uses the inbox routes, except the drafts list.
+The old inbox routes and `mail_mirror`, `mail_power`, `mail_diag` stay in the code until the clean-up has been
+run, so rolling back is simple. No screen uses the inbox routes, except the drafts list.
 
 ## Deploy
 1. Merge the pull request. If Render does not deploy by itself, press **Manual Deploy**.

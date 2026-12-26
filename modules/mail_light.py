@@ -7,7 +7,8 @@ because a reply must reach the profile and stop the follow-ups, but it now
 keeps ONLY the text of mail that belongs to the recruiting work:
 
   * to / from / cc a candidate of this company
-  * to / from / cc a client contact, or anyone at a client's own domain
+  * to / from / cc a client contact, or anyone at a client's own domain (also
+    addresses profiles were shared with, and domains an admin chose to keep)
   * to / from somebody a campaign or a BD mail was sent to
   * a reply to a mail that was sent from the ATS
   * a bounce notice (campaigns stop mailing dead addresses)
@@ -23,6 +24,7 @@ ATS later still gets their recent mail picked up.
 
 import email as emaillib
 import email.utils
+import json
 
 HEADER_FIELDS = 'FROM TO CC SUBJECT IN-REPLY-TO REFERENCES'
 SELFTEST_SUBJECT = 'HireLab Email Self-Test '
@@ -74,6 +76,12 @@ def load_known(conn, oid, own_addresses=()):
     people = _addrs(*rows("SELECT email FROM candidates WHERE owner_id=? AND COALESCE(email,'')!=''"))
     clients = _addrs(*rows("SELECT email FROM crm_contacts WHERE company_id=? AND COALESCE(is_active,1)=1 "
                            "AND COALESCE(email,'')!=''"))
+    for r in rows("SELECT to_emails||' '||cc_emails FROM client_submissions WHERE company_id=?"):
+        for part in (r or '').replace('] [', ']\n[').split('\n'):
+            try:
+                clients |= _addrs(*json.loads(part or '[]'))
+            except Exception:
+                pass
     people |= clients
     people |= _addrs(*rows("SELECT DISTINCT email FROM campaign_recipients WHERE owner_id=? AND status='sent' "
                            "AND COALESCE(email,'')!=''"))
@@ -81,7 +89,16 @@ def load_known(conn, oid, own_addresses=()):
     # Mail sent from the ATS carries the ATS's own ISO date ('2026-12-26T10:00:00');
     # mail copied from Gmail carries an RFC date ('Sat, 26 Dec 2026 ...').
     sent = rows("SELECT msg_id FROM emails WHERE owner_id=? AND folder='Sent' AND date_str GLOB '20[0-9][0-9]-*'")
-    return Known(people, {_domain(a) for a in clients}, own, sent)
+    return Known(people, {_domain(a) for a in clients} | set(keep_domains(conn, oid)), own, sent)
+
+
+def keep_domains(conn, oid):
+    """Domains an admin ticked "Keep" for on the clean-up page."""
+    try:
+        r = conn.execute("SELECT value FROM tenant_settings WHERE company_id=? AND key='mail_keep_domains'", (oid,)).fetchone()
+        return [d for d in json.loads(r[0]) if isinstance(d, str)] if r else []
+    except Exception:
+        return []
 
 
 def facts(msg):
@@ -89,10 +106,15 @@ def facts(msg):
     import server as core
     sender = core._email_decode(msg.get('From') or '')
     subject = core._email_decode(msg.get('Subject') or '')
-    refs = ((msg.get('In-Reply-To') or '') + ' ' + (msg.get('References') or '')).split()
+    return make_facts(sender, core._email_decode(msg.get('To') or ''), core._email_decode(msg.get('Cc') or ''), subject,
+                      msg.get('In-Reply-To'), msg.get('References'))
+
+
+def make_facts(sender, to, cc, subject, in_reply_to='', references=''):
+    refs = ((in_reply_to or '') + ' ' + (references or '')).split()
     low_from, low_subj = sender.lower(), subject.lower()
     return {
-        'addrs': tuple(_addrs(sender, core._email_decode(msg.get('To') or ''), core._email_decode(msg.get('Cc') or ''))),
+        'addrs': tuple(_addrs(sender, to, cc)),
         'refs': tuple(dict.fromkeys(refs[:1] + refs[-10:])),
         'bounce': any(b in low_from for b in _BOUNCE_FROM) or any(b in low_subj for b in _BOUNCE_SUBJ),
         'selftest': subject.startswith(SELFTEST_SUBJECT),
