@@ -1,6 +1,6 @@
 /*
  * Search history of a job (Research Agent, Wave 1). Server: modules/ra_search.py.
- * A card at the end of the Job Breakdown tab, for company admins only.
+ * A card in the RA tab of a job (ra-desk-ui.js), for company admins only.
  * RASearch.mount(mandateId, hostElement)
  */
 (function () {
@@ -46,7 +46,8 @@
     if (s.approved_at) who += '. Approved by ' + h(s.approved_by || '-') + (s.approved_via === 'claude' ? ' through Claude ("' + h(s.approved_words) + '")' : '') + ', ' + when(s.approved_at);
     if (s.searched_at) who += '. Searched ' + when(s.searched_at);
     var b = '';
-    if (s.status === 'Draft') b = '<button class="btn btn-g" data-ra="approve">Approve</button><button class="btn btn-o" data-ra="edit">Edit</button>';
+    if (s.status === 'Draft') b = '<button class="btn btn-g" data-ra="approve">Approve</button><button class="btn btn-o" data-ra="edit">Edit</button><button class="btn btn-o" data-ra="reject">Reject</button>';
+    else if (s.status === 'Rejected') b = '<button class="btn btn-o" data-ra="correct">Correct</button>';
     else b = '<input type="text" inputmode="numeric" data-ra-total style="width:150px" placeholder="Total on Naukri" aria-label="Total results on Naukri">'
       + '<button class="btn' + (s.status === 'Approved' ? ' btn-g' : ' btn-o') + '" data-ra="searched">' + (s.status === 'Approved' ? 'Mark as searched' : 'Searched again') + '</button>'
       + '<button class="btn btn-o" data-ra="correct">Correct</button>';
@@ -139,6 +140,7 @@
       else if (a === 'prev') draw(box, mid, Math.max(0, offset - 10));
       else if (a === 'next') draw(box, mid, offset + 10);
       else if (a === 'approve') r = await send(btn, 'POST', '/ra/strings/' + s.id + '/approve', { confirmed: true, text: s.text });
+      else if (a === 'reject') r = await send(btn, 'POST', '/ra/strings/' + s.id + '/reject', {});
       else if (a === 'searched') r = await send(btn, 'POST', '/ra/strings/' + s.id + '/searched', { total_results: row.querySelector('[data-ra-total]').value });
       if (r !== true) { msg.textContent = r; msg.scrollIntoView({ block: 'nearest' }); }
     };

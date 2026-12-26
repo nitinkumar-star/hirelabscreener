@@ -1,6 +1,6 @@
 /*
  * Screening rules of a job on three levels (Research Agent, Wave 2). Server: modules/ra_rules.py.
- * A card in the Job Breakdown tab, for company admins only. Uses the look and helpers of ra-ui.js.
+ * A card in the RA tab of a job (ra-desk-ui.js), for company admins only. Uses the look and helpers of ra-ui.js.
  * RARules.mount(mandateId, hostElement)
  */
 (function () {

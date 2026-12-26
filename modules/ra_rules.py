@@ -475,7 +475,7 @@ def suggest(conn, co):
     rid = _insert(conn, co, p['level'], p['family_id'], p['mandate_id'], text, 'suggested', 'suggested', _via(d), reason=reason, replaces=old)
     conn.commit()
     return {'suggestion': _public(conn, co, [_rule(conn, co, rid)])[0],
-            'note': 'Suggested only. It is used after a company admin approves it in the ATS: Job Breakdown, Screening rules.'}
+            'note': 'Suggested only. It is used after a company admin approves it in the ATS: RA Desk, or the RA tab of the job.'}
 
 
 def _suggestion(conn, co, rid):
