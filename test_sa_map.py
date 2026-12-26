@@ -262,6 +262,55 @@ def test_answers_stay_small_and_without_contacts(srv):
     assert len(set(seen)) == 60
 
 
+REAL = ('%s\n11y 0m\n₹ 11 Lacs\nVerified phone & email\nPune\nCurrent\n%s at Demo Switchgear\nPrevious\nEngineer at Old Demo\nEducation\nB.Tech\nPref. locations\nPune\nMumbai\n+5 more\n'
+        'Key skills\n%s\nMay also know\nCCNA\nHeadline of the card | which is long and has a bar\n3 similar profiles\nSave')
+
+
+def real(name, title, *skills):
+    return REAL % (name, title, '\n'.join(skills))
+
+
+def test_every_skill_and_city_of_a_real_card_is_read():
+    from modules.screen_page import card_fields
+    f = card_fields(real('Asha Rao', 'Manager', 'Area Sales Management', 'Key Account Management', 'MCCB'))
+    assert f['key_skills'] == ['Area Sales Management', 'Key Account Management', 'MCCB'] and f['preferred_locations'] == ['Pune', 'Mumbai'] and f['location'] == 'Pune'
+    f = card_fields('Asha Rao\n6y 0m\n₹ 9 Lacs\nPune\nCurrent\nManager at Demo\nKey skills\nACB\nMCB\nSenior manager with eleven years of selling experience in LV switchgear\nVerified phone & email\nComment\nPune')
+    assert f['key_skills'] == ['ACB', 'MCB']
+    f = card_fields('Asha Rao\n6y 0m  ₹ 9 Lacs  Pune\nCurrent: Manager at Demo\nKey skills: ACB, MCB\nPref. Location: Noida, Delhi\nsome text')
+    assert f['key_skills'] == ['ACB', 'MCB'] and f['preferred_locations'] == ['Noida', 'Delhi']
+
+
+@pytest.mark.parametrize('title,fn', [('Bids Manager', 'presales'), ('Senior Offer Manager', 'product'), ('Deputy General Manager Strategic Mark...', 'marketing'), ('Manager Area Sale\u2026', 'sales'),
+                                      ('Assistant Manager - Pro...', ''), ('Manager', ''), ('Senior Engineer', ''), ('Production Manager', 'production')])
+def test_titles(title, fn):
+    from modules.sa_map import title_function
+    assert title_function(title) == fn
+
+
+def test_a_guess_from_skills_is_marked_and_only_for_unclear_titles(srv):
+    screen(srv, rows(real('Asha Rao', 'Manager', 'Area Sales Management', 'Key Account Management', 'MCCB'), real('Bharat Nair', 'Manager', 'Marketing', 'Sales', 'Excel'),
+                     real('Chitra Joshi', 'Production Manager', 'Sales', 'Channel Sales'), real('Dev Pillai', 'Manager', 'Project Management', 'Project Planning')))
+    a = one(srv, 'Asha Rao')
+    assert (a['function'], a['function_from'], a['needs_check'], a['in_map'], a['products']) == ('sales', 'skills', 1, 1, ',lv,')
+    assert [one(srv, n)['function'] for n in ('Bharat Nair', 'Chitra Joshi', 'Dev Pillai')] == ['', 'production', '']
+    x = get(srv, show='check')['people']
+    assert [p['name'] for p in x] == ['Asha Rao'] and x[0]['tag']['guess'] and x[0]['tag']['ai_says'] is None
+    ok(cl(srv).post('%s/%d/tag' % (MAP, a['person_id']), json={'function': 'sales'}))
+    assert one(srv, 'Asha Rao')['needs_check'] == 0
+
+
+def test_saved_people_are_read_again(srv):
+    from modules import sa_map
+    screen(srv, rows(real('Asha Rao', 'Manager', 'Area Sales Management', 'Key Account Management', 'MCCB'), real('Bharat Nair', 'Manager', 'Sales', 'Channel Sales')))
+    b = one(srv, 'Bharat Nair')['person_id']
+    ok(cl(srv).post('%s/%d/tag' % (MAP, b), json={'function': 'quality', 'products': []}))
+    q(srv, "UPDATE ra_people SET key_skills='Area Sales Management', location='Verified phone & email'"); q(srv, 'UPDATE sa_tag_runs SET rev=1')
+    assert sa_map.load_some() == 1
+    p = {r['name']: r for r in q(srv, 'SELECT * FROM ra_people')}
+    assert p['Asha Rao']['location'] == 'Pune' and p['Asha Rao']['key_skills'].endswith('MCCB') and one(srv, 'Asha Rao')['city'] == 'pune'
+    assert one(srv, 'Bharat Nair')['function'] == 'quality'                                          # the admin's tag stays
+
+
 def test_the_check_list_shows_the_tag(srv):
     d = T.lst(srv, screen(srv, rows(*PAGE[:3])))
     x = {p['name']: p for p in d['cards']}

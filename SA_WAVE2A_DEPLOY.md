@@ -54,6 +54,19 @@ Products: lv, mv, hv, power, cables, lighting, bms, automation, solar, ups, data
 
 For the `screening-agent` skill: check `tag` on the cards of `sa_check_list`, and use `sa_suggest_tag` for a wrong one. For the `research-agent` skill: use `sa_search_map` before a new Naukri search. The nearby functions of sales are business development, marketing, application / tendering and product management.
 
+## Correction after 2A: card reading (same day)
+Live data showed 1,471 of 3,460 people as "not clear". Three reading faults are corrected. No AI is used.
+- **Key skills:** Naukri writes each skill on its own line and only the first was kept. Up to 12 are kept now. The Research Pack reads the same saved skills, so its counts can go up a little. Preferred locations are read the same way.
+- **City:** the page label "Verified phone & email" is no longer taken as a city.
+- **Titles:** bid / offer / category manager, testing, reliability, and titles that Naukri cut ("Strategic Mark...") are recognised, in the talent map only. Matching Candidates uses its own list, which is unchanged.
+- **A guess from the key skills:** when the title says nothing, two or more skills of one function give a guess. It is always under **Check tag**: press **The guess is right** or **Change tag**. Until then it counts as that function in the map.
+
+Saved screenings are tagged again by themselves after the deploy (about 5 minutes for 413 screenings). Tags set by an admin stay. Scores and verdicts do not change.
+
+Tool output: a guessed tag has `guess: true` and `function_from: "skills"`. No new tool.
+
+Roll back: revert the merge commit. The fuller skills stay in the saved people, which is harmless.
+
 ## Roll back
 Switch AI tags OFF, then revert the merge commit on GitHub. The new tables stay and are not used.
 

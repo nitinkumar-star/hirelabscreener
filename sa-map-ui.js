@@ -37,16 +37,16 @@
       + '<div data-hist class="ra-sub"></div><div class="ra-btns" style="margin:0"><button class="btn btn-g">Save tag</button><button class="btn btn-o" type="button" data-nm="close">Cancel</button><span class="ra-err" role="alert"></span></div></form>';
   }
   function row(x) {
-    var t = x.tag, ai = t.ai_says, by = { admin: 'set by you', ai: 'from the AI' };
+    var t = x.tag, ai = t.ai_says, by = { admin: 'set by you', ai: 'from the AI', skills: 'a guess from the key skills' };
     return '<div class="ra-s" data-p="' + x.person_id + '"><div style="overflow-wrap:anywhere"><b>' + h(x.name) + '</b>' + (x.title || x.company ? ', ' + h([x.title, x.company].filter(Boolean).join(' at ')) : '')
       + (x.experience != null ? ', ' + h(x.experience) + ' yrs' : '') + (x.city ? ', ' + h(x.city) : '') + '</div>'
-      + '<div class="ra-line" style="margin-top:6px">' + tag(h(t.function_name) + (by[t.function_from] ? ' (' + by[t.function_from] + ')' : ''), t.function ? 'on' : 'warn') + t.product_names.map(function (p) { return tag(h(p)); }).join('')
+      + '<div class="ra-line" style="margin-top:6px">' + tag(h(t.function_name) + (by[t.function_from] ? ' (' + by[t.function_from] + ')' : ''), t.function && !t.guess ? 'on' : 'warn') + t.product_names.map(function (p) { return tag(h(p)); }).join('')
       + (x.no_current_job ? tag('No current job shown, this is the last job', 'warn') : '') + (x.maybe_seen_twice ? tag('Possibly the same person as another record', 'warn') : '')
       + (x.in_ats ? tag('In the ATS: ' + h([x.in_ats.job, x.in_ats.client, x.in_ats.stage].filter(Boolean).join(', ')), 'on') : tag('Seen on Naukri, CV not opened')) + '</div>'
       + (x.previous_company || x.key_skills ? '<div class="ra-res" style="overflow-wrap:anywhere">' + h([x.previous_company && 'Before: ' + x.previous_company, x.key_skills].filter(Boolean).join('. ')) + '</div>' : '')
       + '<div class="ra-sub">Last seen ' + h(x.last_seen) + '. Found by: ' + h(x.searches.join('; ')) + (x.more_searches ? ' and ' + x.more_searches + ' more' : '') + '</div>'
       + (ai ? '<div class="ra-res"><b>Check tag.</b> The AI says: ' + h([ai.function || 'function not clear'].concat(ai.products.length ? ai.products : ['product not shown']).join(', ')) + '</div>' : '')
-      + '<div class="ra-btns">' + (ai ? '<button class="btn btn-g" data-nm="keep">Keep my tag</button><button class="btn btn-o" data-nm="ai">Use the AI\u2019s tag</button>' : '')
+      + '<div class="ra-btns">' + (t.guess ? '<button class="btn btn-g" data-nm="keep">The guess is right</button>' : '') + (ai ? (t.guess ? '' : '<button class="btn btn-g" data-nm="keep">Keep the title\u2019s tag</button>') + '<button class="btn btn-o" data-nm="ai">Use the AI\u2019s tag</button>' : '')
       + '<button class="btn btn-o" data-nm="edit">Change tag</button><span class="ra-err" role="alert"></span></div><div data-slot></div></div>';
   }
   function counts(list, key, title) {

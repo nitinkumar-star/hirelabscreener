@@ -83,7 +83,7 @@ _LABELS = [
 # "Lockheed" is not "loc."): no letter may follow it
 _LABEL_RX = [(k, re.compile(r'^\s*(?:%s)(?![A-Za-z])\s*(?::|-|\u2013)?\s*(.*)$' % rx, re.I)) for k, rx in _LABELS]
 _NOISE = re.compile(r'^(save|saved|view|view phone|call|download|shortlist|comment|similar profiles?|'
-                    r'verified|premium|active|new|\d+\s*(?:d|days?|hrs?|h)\s*ago|modified.*|active.*ago|'
+                    r'verified.*|premium|active|new|\d+\s+similar profiles|view phone number|call candidate|cv|\+\s*\d+ more|\d+\s*(?:d|days?|hrs?|h)\s*ago|modified.*|active.*ago|'
                     r'select|add to|send (?:mail|nvite|invite)|message|ai_text|hidden gem|trending|actively applying)$', re.I)
 _MONEY = re.compile(r'(?:₹|rs\.?|inr)?\s*\d{1,3}(?:\.\d{1,2})?\s*(?:lacs?|lakhs?|lpa|crores?|cr)\b|not\s+disclosed', re.I)
 _EXP = re.compile(r'(?<![\d.])\d{1,2}(?:\.\d{1,2})?\s*(?:y|yrs?|years?)\b(?:\s*\d{1,2}\s*(?:m|mos?|months?)\b)?', re.I)
@@ -149,13 +149,18 @@ def card_fields(text, name=''):
         f['expected_ctc'] = cf.parse_ctc(m.group(1))
     body = lines[1:] if lines and lines[0].strip().lower() == nm.strip().lower() else lines
     pending, unlabelled, seen_label = None, [], False
-    vals = {}
+    vals, lists, listing = {}, {}, None          # lists: Naukri writes each skill and city on its own line
     for l in body:
         if _NOISE.match(l):
+            if listing == 'skills' and lists[listing]:
+                listing = None                   # the skills are over, the buttons of the card begin
             continue
         kind, rest = _label(l)
         if kind:
             seen_label = True
+            listing = kind if kind in ('skills', 'also', 'pref') and not rest and kind not in vals else None
+            if listing:
+                lists[listing] = []
             if rest:
                 vals.setdefault(kind, rest)
                 pending = None
@@ -165,9 +170,20 @@ def card_fields(text, name=''):
         if pending:
             vals.setdefault(pending, l)
             pending = None
+            if listing:
+                lists[listing].append(l)
+            continue
+        if listing:
+            if len(l) > 60 or '|' in l and listing != 'also':       # the headline under the skills
+                listing = None
+            else:
+                lists[listing].append(l)
             continue
         if not seen_label:
             unlabelled.append(l)
+    for k, v in lists.items():
+        if v:
+            vals[k] = '; '.join(v)
     # current / previous role
     cur = vals.get('current') or ''
     f['previous_only'] = not cur and cf.previous_only(t)

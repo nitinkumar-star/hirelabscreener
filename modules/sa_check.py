@@ -255,6 +255,7 @@ def _tag_line(t):
         return ''
     ai = t['ai_says']
     return '; '.join([t['function_name'], ', '.join(t['product_names']), 'in the talent map' if t['in_map'] else 'not in the talent map']
+                     + (['check tag, a guess from the key skills'] if t['guess'] else [])
                      + (['check tag, the AI says: ' + ', '.join([ai['function'] or 'not clear'] + ai['products'])] if ai else []))
 
 

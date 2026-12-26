@@ -7,7 +7,8 @@ and product. Later "business development + LV, Pune" finds them again.
 Function  read from the CURRENT title by code (match_text.function_of_title). When
           the AI also tags (switch below) both are compared: a difference is marked
           "check tag" and the title wins. A title that says nothing ("Deputy Manager")
-          takes the AI's answer, else it stays "not clear".
+          takes the AI's answer, else a guess from the key skills (always marked "check
+          tag"), else it stays "not clear".
 Product   the skill dictionary on title and key skills; else the AI's answer; else
           the dictionary on the whole card; else "not shown".
 Admin     a correction wins and no later screening changes it. The old tag, who and
@@ -49,7 +50,7 @@ bp = Blueprint('sa_map', __name__, url_prefix='/api/sa/map')
 pages = Blueprint('sa_map_ui', __name__)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-TAG_REV = 1                       # raise it when the reading below improves: saved cards are tagged again
+TAG_REV = 2                       # raise it when the reading below improves: saved cards are tagged again
 LOAD_BATCH = 5
 PAGE, PAGE_BRIEF, TOP = 40, 25, 30
 MAX_PRODUCTS = 4
@@ -72,7 +73,7 @@ def migrate(conn):
     for sql in (
         '''CREATE TABLE IF NOT EXISTS sa_tags (
             person_id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL,
-            function TEXT DEFAULT '', function_from TEXT DEFAULT '',      -- title | ai | admin
+            function TEXT DEFAULT '', function_from TEXT DEFAULT '',      -- title | ai | skills | admin
             products TEXT DEFAULT ',', product_from TEXT DEFAULT '',      -- card | ai | admin
             title TEXT DEFAULT '', title_function TEXT DEFAULT '', card_products TEXT DEFAULT ',',
             ai_function TEXT DEFAULT '', ai_products TEXT DEFAULT ',',
@@ -136,6 +137,38 @@ def products_in(text):
     return sorted(n, key=lambda k: (-n[k], order.index(k)))[:MAX_PRODUCTS]
 
 
+# Titles that match_text does not know. They stay here: match_text also decides who is shown on Matching Candidates.
+_MORE_TITLES = [(k, re.compile(rx, re.I)) for k, rx in (
+    ('presales', r'\bbids\b|\bbidding\b|\bapplications? (expert|lead|head)\b'), ('product', r'\b(offer|category) (manager|management|head|lead)\b'),
+    ('quality', r'\btest(ing)? (&|and|engineer|lead|manager)|\breliability\b'),
+)]
+_WORDS = ('sales', 'marketing', 'production', 'product manager', 'procurement', 'purchase', 'quality', 'maintenance', 'service', 'projects', 'design', 'tendering', 'estimation', 'development')
+# skills that people of every function write
+_ANY_JOB = re.compile(r'^(project (management|planning|coordination)|data (entry|analysis|analytics|visualization)|accounting|recruitment|training|team .*|service|design|software|quality)$', re.I)
+
+
+def title_function(title):
+    """The function a title states; also when Naukri cut its last word ("Strategic Mark...")."""
+    t = ' '.join(str(title or '').split())
+    f = mt.function_of_title(t) or next((k for k, rx in _MORE_TITLES if rx.search(t)), '')
+    cut = re.match(r'^(.*?)([A-Za-z]{3,})\s?(?:\.{2,}|\u2026)$', t)
+    if f or not cut:
+        return f
+    got = {mt.function_of_title(cut.group(1) + w) for w in _WORDS if w.startswith(cut.group(2).lower())}
+    return got.pop() if len(got) == 1 else ''
+
+
+def skills_function(skills):
+    """A guess: the function that at least two key skills name, and more than any other function. Else ''."""
+    n = {}
+    for s in str(skills or '').split(','):
+        f = '' if _ANY_JOB.match(s.strip()) else mt.function_of_title(s)
+        if f:
+            n[f] = n.get(f, 0) + 1
+    top = sorted(n.values(), reverse=True)
+    return max(n, key=n.get) if top and top[0] >= 2 and (len(top) == 1 or top[0] > top[1]) else ''
+
+
 def clean_ai(v):
     """{'function', 'products'} of the AI's answer; a wrong or missing value is empty."""
     v = v if isinstance(v, dict) else {}
@@ -173,13 +206,15 @@ def _row(old, p, card, run_id, job_fn):
     same_title = old.get('title') == p['title']
     ai_f = ai['function'] or (old.get('ai_function') or '' if same_title else '')
     ai_p = ai['products'] or (_unpack(old.get('ai_products')) if same_title else [])
-    t_f = mt.function_of_title(p['title'])
+    t_f = title_function(p['title'])
+    s_f = '' if t_f or ai_f else skills_function(p['key_skills'])
     c_p = products_in('%s ; %s' % (p['title'], p['key_skills']))
     clash = bool(t_f and ai_f and t_f != ai_f)
     if old.get('function_from') == 'admin':
         fn, f_from, clash = old['function'], 'admin', False
     else:
-        fn, f_from = t_f or ai_f, 'title' if t_f else 'ai' if ai_f else ''
+        fn, f_from = t_f or ai_f or s_f, 'title' if t_f else 'ai' if ai_f else 'skills' if s_f else ''
+        clash = clash or bool(s_f)                       # a guess is always for the admin to check
     if old.get('product_from') == 'admin':
         pr, p_from = _unpack(old['products']), 'admin'
     else:
@@ -204,16 +239,27 @@ def _job_function(conn, co, mid):
 
 
 def tag_run(conn, run_id, cards=None):
-    """Tag the people of one saved screening batch. Code only. One short transaction."""
+    """Tag the people of one saved screening batch. Code only. One short transaction.
+    Without cards (a saved batch) the city and key skills are also read again from the
+    card: earlier versions kept only the first skill and sometimes a page label as city."""
     r = conn.execute('SELECT company_id, mandate_id, cards FROM ext_screen_runs WHERE id=?', (run_id,)).fetchone()
     if not r:
         return
-    cards, co = cards if cards is not None else json.loads(r['cards'] or '[]'), r['company_id']
+    again = cards is None
+    cards, co = json.loads(r['cards'] or '[]') if again else cards, r['company_id']
     job_fn = _job_function(conn, co, r['mandate_id'])
-    people = conn.execute('SELECT s.card_no, p.id, p.title, p.company, p.previous_company, p.location, p.key_skills FROM ra_sightings s JOIN ra_people p ON p.id=s.person_id '
+    people = conn.execute('SELECT s.card_no, p.id, p.title, p.company, p.previous_company, p.location, p.key_skills, p.last_run FROM ra_sightings s JOIN ra_people p ON p.id=s.person_id '
                           'WHERE s.run_id=? ORDER BY s.card_no', (run_id,)).fetchall()
+    better = {}
+    if again:
+        for i, p in enumerate(people):
+            if p['last_run'] == run_id and p['card_no'] < len(cards):        # the card that describes the person
+                x = ra_people.person_of(cards[p['card_no']])
+                better[p['id']] = (x['location'], x['key_skills'] or p['key_skills'], p['id'])
+        people = [dict(p, location=better[p['id']][0], key_skills=better[p['id']][1]) if p['id'] in better else p for p in people]
     _lock(conn)
     try:
+        conn.executemany('UPDATE ra_people SET location=?, key_skills=? WHERE id=?', list(better.values()))
         for p in people:
             old = conn.execute('SELECT * FROM sa_tags WHERE person_id=?', (p['id'],)).fetchone()
             v = dict(_row(old, p, cards[p['card_no']] if p['card_no'] < len(cards) else {}, run_id, job_fn), person_id=p['id'], company_id=co, updated_at=ts())
@@ -489,7 +535,7 @@ def tag_out(t):
     ai = {'function': mt.FUNCTIONS.get(t['ai_function'], ''), 'products': [PRODUCTS[k] for k in _unpack(t['ai_products']) if k in PRODUCTS]}
     return {'function': t['function'], 'function_name': mt.FUNCTIONS.get(t['function'], 'not clear'), 'function_from': t['function_from'], 'products': _unpack(t['products']),
             'product_names': [PRODUCTS[k] for k in _unpack(t['products']) if k in PRODUCTS] or ['not shown'], 'product_from': t['product_from'], 'check_tag': bool(t['needs_check']),
-            'ai_says': ai if t['needs_check'] else None, 'in_map': bool(t['in_map'])}
+            'ai_says': ai if t['needs_check'] and (ai['function'] or ai['products']) else None, 'guess': t['function_from'] == 'skills', 'in_map': bool(t['in_map'])}
 
 
 def tags_of(conn, co, ids):
