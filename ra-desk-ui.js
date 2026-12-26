@@ -1,6 +1,6 @@
 /*
  * RA tab of a job and the RA Desk page (Research Agent, Wave 3A). Company admins only.
- * Server: modules/ra_desk.py, ra_notes.py, ra_coverage.py. Look and helpers: ra-ui.js.
+ * Server: modules/ra_desk.py, ra_notes.py, ra_coverage.py, ra_report.py. Look and helpers: ra-ui.js.
  *   RADesk.mountJob(el, mandate)   the RA tab
  *   RADesk.open()                  sidebar, RA Desk (#ra)
  */
@@ -173,6 +173,32 @@
     };
   }
 
+  // ── client report ─────────────────────────────────────────────────────────
+  var NUM = [['people_reviewed', 'people reviewed'], ['shortlisted', 'shortlisted'], ['submitted', 'submitted'], ['searches', 'searches'], ['companies_covered', 'companies'], ['cities_covered', 'cities']];
+  async function drawReport(box, mid, st) {
+    var top = '<div class="ra-top"><div><div class="ra-h">Client report</div><div class="ra-sub">One page with numbers only: no search strings, rules, notes, budget or names of people. Nothing is sent to the client.</div></div>';
+    if (!st) { box.innerHTML = top + '<button class="btn btn-o" data-r="go">Prepare report</button></div>'; box.onclick = function (e) { if (e.target.closest('[data-r]')) drawReport(box, mid, { from: '', to: '', hide: [] }); }; return; }
+    var q = '?from=' + st.from + '&to=' + st.to + '&hide=' + encodeURIComponent(st.hide.join('|'));
+    var d = await req('GET', '/ra/mandate/' + mid + '/client-report' + q), good = d && d.ok, r = good ? d.report : null;
+    box.innerHTML = top + '</div><form class="ra-btns"><label class="ra-line">From <input type="date" name="from" value="' + h(good ? r.period_from : st.from) + '"></label><label class="ra-line">To <input type="date" name="to" value="' + h(good ? r.period_to : st.to) + '"></label><button class="btn btn-o" type="submit">Update</button></form>'
+      + (!good ? '<div class="ra-err" role="alert">' + h((d && d.error) || 'Could not prepare the report.') + '</div>'
+        : (d.for_admin.warnings.length ? '<div class="ra-form"><b>Only for you, not on the client page</b><ul class="rd-list" style="margin:0">' + d.for_admin.warnings.map(function (w) { return '<li>' + h(w) + '</li>'; }).join('') + '</ul></div>' : '')
+          + '<div class="ra-line" style="margin-top:10px">' + NUM.filter(function (k) { return k[0] in r; }).map(function (k) { return '<span class="ra-tag">' + r[k[0]].toLocaleString('en-IN') + ' ' + k[1] + '</span>'; }).join('') + '</div>'
+          + (d.for_admin.companies.length ? '<div class="ra-sec">Company names on the page</div><div class="ra-sub">Untick a name to leave it out.</div><div class="ra-line" style="margin-top:6px">' + d.for_admin.companies.map(function (c, i) {
+            return '<label class="ra-line"><input type="checkbox" data-c="' + i + '"' + (c.shown ? ' checked' : '') + '> ' + h(c.name) + '</label>'; }).join('') + '</div>' : '')
+          + '<div class="ra-btns"><a class="btn btn-g" data-page target="_blank" rel="noopener" href="/api/ra/mandate/' + mid + '/client-report/page' + h(q) + '">Open the client page</a><span class="ra-sub">Read it before you share it.</span></div>');
+    box.onclick = null;
+    box.querySelector('form').onsubmit = function (e) { e.preventDefault(); drawReport(box, mid, { from: this.elements.from.value, to: this.elements.to.value, hide: st.hide }); };
+    // a changed date or name: the old page must not be opened by mistake
+    function stale() { var l = box.querySelector('[data-page]'); if (l) l.remove(); }
+    box.querySelectorAll('input[type=date]').forEach(function (x) { x.onchange = stale; });
+    box.querySelectorAll('[data-c]').forEach(function (x) { x.onchange = function () {
+      stale();
+      var hide = d.for_admin.companies.filter(function (c, i) { return !box.querySelector('[data-c="' + i + '"]').checked; }).map(function (c) { return c.name; });
+      drawReport(box, mid, { from: st.from, to: st.to, hide: hide });
+    }; });
+  }
+
   // ── RA tab ────────────────────────────────────────────────────────────────
   async function drawTop(box, mid, editing) {
     var d = await req('GET', '/ra/mandate/' + mid + '/overview');
@@ -199,6 +225,7 @@
     RASearch.mount(m.id, w);
     if (window.RARules) RARules.mount(m.id, w);
     w.appendChild(cov); drawCoverage(card(cov, 'Coverage'), { mandate_id: m.id });
+    drawReport(card(w, 'Client report'), m.id);
   }
 
   // ── RA Desk ───────────────────────────────────────────────────────────────
