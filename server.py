@@ -7496,16 +7496,17 @@ def _extension_score_match():
         if must_text:
             to_embed.append(must_text); slots.append('must')
 
-        vecs = embed_many_long(to_embed)          # ONE provider round trip
+        vecs = embed_many_long(to_embed, ['query' if s in ('jd', 'must') else 'document' for s in slots])   # ONE provider round trip (Jina)
+        gain, shift = _embed_google.scale(effective_company_id())
         got = dict(zip(slots, vecs))
         if jd_vec is None:
             jd_vec = got.get('jd')
 
         if jd_vec and got.get('cv_full'):
-            sem_broad = round(max(0.0, cosine(list(jd_vec), list(got['cv_full'])) * 100), 1)
+            sem_broad = round(max(0.0, (cosine(list(jd_vec), list(got['cv_full'])) * gain + shift) * 100), 1)
             embed_used = True
         if got.get('must') and got.get('cv_core'):
-            sem_focus = round(max(0.0, cosine(list(got['must']), list(got['cv_core'])) * 100), 1)
+            sem_focus = round(max(0.0, (cosine(list(got['must']), list(got['cv_core'])) * gain + shift) * 100), 1)
             embed_used = True
         if not embed_used:
             embed_error = _LAST_EMBED_ERROR or 'embedding unavailable'
@@ -8252,6 +8253,10 @@ def get_setting(key, default=''):
     # feature asks for is the Gemini key (see ai_provider / call_deepseek).
     if key == 'deepseek_api_key' and ai_provider() == 'gemini':
         return _get_setting_raw('gemini_api_key', default)
+    if key in ('embedding_api_key', 'embedding_base_url', 'embedding_model'):
+        _g = _embed_google.setting(key, _safe_company_id())      # this company moved to Google
+        if _g is not None:
+            return _g or default
     return _get_setting_raw(key, default)
 
 
@@ -8309,7 +8314,7 @@ def gemini_embed(text, api_key):
     except Exception as e:
         return {'error': str(e)}
 
-def embed_one(text):
+def embed_one(text, kind='document'):
     """Embed ONE text with the configured provider (Jina by default — via
     embedding_api_key / embedding_base_url / embedding_model). Returns a
     list[float], or {'error': ...} so callers can log/skip. This is the single
@@ -8319,11 +8324,11 @@ def embed_one(text):
     if not text:
         return None
     try:
-        res = _embed_texts([text])
+        res = _embed_texts([text], kind)
     except Exception as e:
         return {'error': str(e)}
     if not res or not res[0]:
-        return {'error': 'Jina embedding failed — ' + (_LAST_EMBED_ERROR or 'provider returned nothing; check key/model/base URL')}
+        return {'error': _embed_guard.provider_name(get_setting('embedding_base_url', '')) + ' embedding failed — ' + (_LAST_EMBED_ERROR or 'provider returned nothing; check key/model/base URL')}
     return res[0]
 
 
@@ -8350,7 +8355,7 @@ def _chunk_text(text, size=5000, overlap=250):
     return chunks[:12]   # ~55k chars; beyond this a document is not a CV or JD
 
 
-def embed_many_long(texts):
+def embed_many_long(texts, kinds='document'):
     """Embed several possibly-long texts in ONE provider round trip.
 
     Every text is chunked, all chunks go up in a single batched call, then each
@@ -8360,6 +8365,8 @@ def embed_many_long(texts):
     Pooling in one call matters for cost and latency: scoring a candidate needs
     three vectors, and this keeps that at one HTTP request rather than three.
     """
+    if _embed_google.is_on(_safe_company_id()):      # reads a long text in one piece
+        return _embed_google.embed_long(texts, kinds)
     plan, flat = [], []
     for t in texts:
         ch = _chunk_text(t)
@@ -8396,9 +8403,9 @@ def embed_many_long(texts):
     return out
 
 
-def embed_long(text):
+def embed_long(text, kind='document'):
     """Single-text convenience wrapper around embed_many_long()."""
-    return embed_many_long([text])[0]
+    return embed_many_long([text], kind)[0]
 
 
 def _row_get(c, key, default=''):
@@ -9149,7 +9156,12 @@ def run_recruiter_pitch(mid):
                 pass
 
 
-def _record_embedding(conn, cid, status, *, vec=None, txt=None, error='', duration_ms=0):
+def _embed_model():
+    """The model that makes this company's vectors now."""
+    return get_setting('embedding_model', '') or EMBEDDING_MODEL
+
+
+def _record_embedding(conn, cid, status, *, vec=None, txt=None, error='', duration_ms=0, model=None):
     """Single authoritative writer for a candidate's embedding + all metadata.
     Centralised so every code path (single add, batch reindex, future model
     migration) stamps identical metadata. Commits itself.
@@ -9162,27 +9174,28 @@ def _record_embedding(conn, cid, status, *, vec=None, txt=None, error='', durati
                      the existing pending query retries it) and record the error
     """
     dim = len(vec) if isinstance(vec, list) else 0
+    model = model or _embed_model()
     if status == 'completed' and isinstance(vec, list) and vec:
         conn.execute(
             'UPDATE candidates SET embedding=?, embedding_vec=?, embedding_text=?, embedded_at=?, '
             'embedding_model=?, embedding_version=?, embedding_dimension=?, '
             'embedding_status=?, embedding_error=?, embedding_duration_ms=?, '
             'embedding_text_version=? WHERE id=?',
-            (json.dumps(vec), _vec_to_blob(vec), txt, ts(), EMBEDDING_MODEL, EMBEDDING_VERSION, dim,
+            (_embed_google.STORED if model == _embed_google.MODEL else json.dumps(vec), _vec_to_blob(vec), txt, ts(), model, EMBEDDING_VERSION, dim,
              'completed', '', int(duration_ms or 0), EMBED_TEXT_TEMPLATE, cid))
     elif status == 'missing':
         conn.execute(
             "UPDATE candidates SET embedding='[]', embedded_at=?, embedding_dimension=0, "
             "embedding_model=?, embedding_version=?, embedding_status='missing', "
             "embedding_error=?, embedding_duration_ms=?, embedding_text_version=? WHERE id=?",
-            (ts(), EMBEDDING_MODEL, EMBEDDING_VERSION, (error or 'no embeddable text')[:500],
+            (ts(), model, EMBEDDING_VERSION, (error or 'no embeddable text')[:500],
              int(duration_ms or 0), EMBED_TEXT_TEMPLATE, cid))
     else:  # 'failed' — DO NOT touch the embedding column, so it stays retryable
         conn.execute(
             "UPDATE candidates SET embedding_status='failed', embedding_error=?, "
             "embedding_duration_ms=?, embedding_model=?, embedding_version=?, "
             "embedding_text_version=? WHERE id=?",
-            ((error or 'unknown error')[:500], int(duration_ms or 0), EMBEDDING_MODEL,
+            ((error or 'unknown error')[:500], int(duration_ms or 0), model,
              EMBEDDING_VERSION, EMBED_TEXT_TEMPLATE, cid))
     conn.commit()
 
@@ -9200,10 +9213,17 @@ def embed_candidate_row(conn, c, api_key):
         print(f'[embed] cid={cid} missing (no embeddable text)')
         return {'status': 'missing', 'cid': cid}
 
-    print(f'[embed] cid={cid} started model={EMBEDDING_MODEL} chars={len(txt)}')
+    model = _embed_model()
+    print(f'[embed] cid={cid} started model={model} chars={len(txt)}')
     t0 = _time.perf_counter()
-    vec = embed_one(txt)
+    send = _embed_google.clean_text(txt[:6000], _row_get(c, 'name')) if model == _embed_google.MODEL else txt
+    if len(send) < 20 and send != txt:
+        _record_embedding(conn, cid, 'missing', error='no embeddable text', model=model)
+        return {'status': 'missing', 'cid': cid}
+    vec = embed_one(send)
     dur = int((_time.perf_counter() - t0) * 1000)
+    if _embed_model() != model:      # switched to the other AI during this call: do not mix the two
+        vec = {'error': 'the profile AI was changed, reading again'}
 
     if isinstance(vec, dict) and vec.get('error'):
         _record_embedding(conn, cid, 'failed', txt=txt, error=vec['error'], duration_ms=dur)
@@ -9214,8 +9234,8 @@ def embed_candidate_row(conn, c, api_key):
         print(f'[embed] cid={cid} FAILED in {dur}ms: empty vector')
         return {'status': 'failed', 'cid': cid, 'error': 'empty vector', 'duration_ms': dur}
 
-    _record_embedding(conn, cid, 'completed', vec=vec, txt=txt, duration_ms=dur)
-    print(f'[embed] cid={cid} completed dim={len(vec)} in {dur}ms model={EMBEDDING_MODEL}')
+    _record_embedding(conn, cid, 'completed', vec=vec, txt=txt, duration_ms=dur, model=model)
+    print(f'[embed] cid={cid} completed dim={len(vec)} in {dur}ms model={model}')
     return {'status': 'completed', 'cid': cid, 'dimension': len(vec), 'duration_ms': dur}
 
 
@@ -9268,6 +9288,7 @@ def _is_retryable_embed_error(err):
 
 
 from modules import embed_guard as _embed_guard
+from modules import embed_google as _embed_google
 
 
 def _embed_account():
@@ -9912,7 +9933,7 @@ def _store_mandate_vec(conn, mid, vec, txt, status, duration_ms=0):
         "embedding_version=excluded.embedding_version, embedding_dimension=excluded.embedding_dimension, "
         "embedding_text_version=excluded.embedding_text_version, status=excluded.status, "
         "embedded_at=excluded.embedded_at",
-        (mid, blob, (txt or '')[:20000], EMBEDDING_MODEL, EMBEDDING_VERSION, dim,
+        (mid, blob, (txt or '')[:20000], _embed_model(), EMBEDDING_VERSION, dim,
          JD_TEXT_TEMPLATE, status, ts()))
     conn.commit()
 
@@ -9929,7 +9950,13 @@ def embed_mandate_jd(conn, m, api_key):
     # embed_long, not embed_one: the stored vector must represent the WHOLE JD.
     # embed_one() would truncate at 6,000 chars, and every future score against
     # this mandate would inherit that loss.
-    vec = embed_long(txt)
+    model = _embed_model()
+    if model == _embed_google.MODEL:
+        vec = embed_long(_embed_google.job_text(_embed_google._core(), m), 'query')
+    else:
+        vec = embed_long(txt)
+    if _embed_model() != model:      # switched during this call
+        vec = None
     dur = int((_time.perf_counter() - t0) * 1000)
     if isinstance(vec, dict) and vec.get('error'):
         _store_mandate_vec(conn, mid, None, txt, 'failed')
@@ -10023,7 +10050,7 @@ EMBED_FAILED_RETRY_H = 6
 def _any_embedding_key(conn):
     """True if ANY workspace can embed: the global key / JINA_API_KEY env, or a
     company's own key (Settings saves the Jina key per company)."""
-    if get_setting('embedding_api_key'):
+    if get_setting('embedding_api_key') or _embed_google.any_on(conn):
         return True
     try:
         return bool(conn.execute("SELECT 1 FROM tenant_settings WHERE key='embedding_api_key' "
@@ -10433,7 +10460,8 @@ def _search_rank(conn, qvec, min_score, max_cands, pool, owner_id):
         if scanned >= max_cands:
             break
 
-    ranked = sorted(heap, key=lambda x: x[0], reverse=True)
+    gain, shift = _embed_google.scale(owner_id)
+    ranked = sorted(((s * gain + shift, c) for s, c in heap), key=lambda x: x[0], reverse=True)
     return ranked, scanned
 
 
@@ -10877,7 +10905,9 @@ def _multivector_rerank(conn, qvec, ranked):
     pool_n = _hybrid_cfg('hybrid_pool')
     pool = ranked[:pool_n]
     ids = [cid for _, cid in pool]
-    fmap = _facet_vectors_for(conn, ids)
+    # facets of another model cannot be compared with this query
+    fmap = {k: [v for v in vs if len(v) == len(qvec)] for k, vs in _facet_vectors_for(conn, ids).items()}
+    fmap = {k: vs for k, vs in fmap.items() if vs}
     if not fmap:
         return ranked  # no facet vectors yet -> unchanged (backward compatible)
     wf = _mv_cfg('multivector_w_full'); wx = _mv_cfg('multivector_w_facet')
@@ -11020,7 +11050,7 @@ def ai_search():
         qvec = cached['qvec']; ranked = cached['ranked']; scanned = cached['scanned']
         timing['embed_ms'] = 0; timing['scan_ms'] = 0; from_cache = True
     else:
-        qvec = embed_one(query)
+        qvec = embed_one(query, 'query')
         if isinstance(qvec, dict) and qvec.get('error'):
             return jsonify({'error': 'Embedding error: ' + qvec['error']}), 400
         if not qvec:
@@ -12753,11 +12783,12 @@ def candidate_match_mandates(cid):
         "WHERE mv.status='completed' AND mv.embedding_vec IS NOT NULL AND m.owner_id=?" + _ms('m.id')[0],
         [effective_company_id()] + _ms('m.id')[1]).fetchall()
     out = []
+    gain, shift = _embed_google.scale(effective_company_id())
     for r in rows:
         try:
             jv = _np.frombuffer(r['embedding_vec'], dtype=_np.float32) if _HAS_NUMPY else \
                  (lambda a: (a.frombytes(r['embedding_vec']) or a))(_array.array('f'))
-            sim = cosine(list(cvec), list(jv))
+            sim = cosine(list(cvec), list(jv)) * gain + shift
         except Exception:
             continue
         out.append({'mandate_id': r['mandate_id'], 'role': r['role'], 'client': r['client'],
@@ -18102,7 +18133,7 @@ Be specific and numeric. Explain WHY for every forecast and probability. No flat
 # ══════════════════════════════════════════════════════════════════════════
 _LAST_EMBED_ERROR = ''
 
-def _embed_texts(texts):
+def _embed_texts(texts, kind='document'):
     """Embed a list of texts via an OpenAI-compatible /embeddings endpoint.
     Provider/key/model are configurable in settings; returns None if not configured
     so the app gracefully falls back to the structured brief. The real failure
@@ -18122,6 +18153,16 @@ def _embed_texts(texts):
     if off:                                       # no balance a moment ago: do not call again yet
         _LAST_EMBED_ERROR = off
         return None
+    if model == _embed_google.MODEL:
+        try:
+            out = _embed_google.embed(texts, kind)
+        except Exception as e:
+            _LAST_EMBED_ERROR = str(e)[:400]
+            _embed_guard.note(acc, _LAST_EMBED_ERROR)
+            return None
+        _LAST_EMBED_ERROR = ''
+        _embed_guard.ok(acc)
+        return out
     out = []
     B = 64
     for i in range(0, len(texts), B):
@@ -18219,6 +18260,8 @@ def _reindex(conn, oid, force=False):
     """Incrementally embed changed/new items. Returns {embedded, skipped, total, error}."""
     if not get_setting('embedding_api_key', ''):
         return {'error': 'No embedding API key set. Command Center → Knowledge → set key.'}
+    if _embed_google.is_on(oid):
+        return {'error': _embed_google.NO_KB}      # its texts carry names and e-mails
     items = _collect_index_items(conn, oid)
     existing = {}
     for row in conn.execute("SELECT source_type, source_id, chash FROM vec_chunks WHERE owner_id=?", (oid,)).fetchall():
@@ -18248,7 +18291,7 @@ def _reindex(conn, oid, force=False):
 def _vector_search(conn, oid, query, k=8):
     """Semantic search over indexed ATS records. Returns list of text snippets."""
     try:
-        if get_setting('rag_enabled', '1') != '1' or not get_setting('embedding_api_key', ''):
+        if _embed_google.is_on(oid) or get_setting('rag_enabled', '1') != '1' or not get_setting('embedding_api_key', ''):
             return []
         qv = _embed_texts([query])
         if not qv:
@@ -18290,6 +18333,8 @@ def vector_status():
 @login_required
 def vector_config():
     d = request.json or {}
+    if _embed_google.is_on(effective_company_id()):      # the form shows Google's values: never save them as the old provider's
+        return jsonify({'error': _embed_google.NO_KB}), 409
     if 'embedding_api_key' in d and (d['embedding_api_key'] or '').strip():
         set_setting('embedding_api_key', d['embedding_api_key'].strip())
     if 'embedding_base_url' in d:

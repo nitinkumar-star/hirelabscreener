@@ -196,6 +196,8 @@ def candidate_jobs(cid):
             "JOIN mandate_vectors mv ON mv.mandate_id=m.id "
             "WHERE m.owner_id=? AND m.status='active' AND mv.status='completed' AND mv.embedding_vec IS NOT NULL" + ms,
             [co] + mp).fetchall()
+        from modules.embed_google import scale
+        gain, shift = scale(co)
         out, no_jd = [], 0
         for r in rows:
             if not _has_jd_content(core, r):
@@ -204,7 +206,7 @@ def candidate_jobs(cid):
             jv = _vec(r['jd_vec'])
             if jv is None or len(jv) != len(cvec):
                 continue
-            sim = core.cosine(list(cvec), list(jv))
+            sim = core.cosine(list(cvec), list(jv)) * gain + shift
             out.append({'mandate_id': r['id'], 'role': r['role'] or '', 'client': r['client'] or '',
                         'location': r['location'] or '', 'score': _pct(sim), 'in_this_job': r['id'] in mine})
         out.sort(key=lambda x: -x['score'])

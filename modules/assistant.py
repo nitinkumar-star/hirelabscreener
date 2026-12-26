@@ -570,6 +570,8 @@ def assistant_jobs():
                     ai_note = 'Could not read this candidate with AI right now. Try again in a minute.'
 
         keys = rows[0].keys() if rows else []
+        from modules.embed_google import scale
+        gain, shift = scale(co)
         out = []
         for m in rows:
             mid = int(m['id'])
@@ -582,7 +584,7 @@ def assistant_jobs():
                  'jd': re.sub(r'\s+', ' ', jd)[:1500], 'pipeline': counts.get(mid, 0),
                  'created_at': m['created_at'] or '', 'is_recent': mid in recent, 'score': None}
             if cvec is not None and mid in vecs and len(vecs[mid]) == len(cvec):
-                j['score'] = round(max(0.0, float(core.cosine(cvec, vecs[mid]))) * 100, 1)
+                j['score'] = round(max(0.0, float(core.cosine(cvec, vecs[mid])) * gain + shift) * 100, 1)
             out.append(j)
         if cvec is not None:
             out.sort(key=lambda x: -(x['score'] if x['score'] is not None else -1))

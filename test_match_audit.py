@@ -1,8 +1,7 @@
 """
 Matching audit (Dec 2026) — one test per confirmed cause, see MATCHING_AUDIT.md.
 
-Written while these behaviours were broken; all but one are fixed since matching
-v3. The one still marked xfail(strict) belongs to the move to Google vectors.
+Written while these behaviours were broken; all are fixed.
 
   Ranking of the test set:   python test_match_audit.py
 
@@ -21,10 +20,6 @@ from modules import match_rank as mr
 from modules import card_facts as cf
 
 MEAN, STD = 0.626, 0.055        # spread seen on a live LV Sales job
-
-
-def todo(cause):
-    return pytest.mark.xfail(strict=True, raises=AssertionError, reason='audit cause ' + cause)
 
 
 # ── the made-up job ──────────────────────────────────────────────────────
@@ -329,7 +324,6 @@ def test_e_new_vector_size_does_not_empty_the_list(srv, monkeypatch):
     assert get(srv)['results']
 
 
-@todo('F: vectors are stamped "jina" whatever model made them')
 def test_f_model_stamp_follows_settings(srv, monkeypatch):
     real = srv.get_setting
     monkeypatch.setattr(srv, 'get_setting', lambda k, d='': 'gemini-embedding-2' if k == 'embedding_model' else real(k, d))

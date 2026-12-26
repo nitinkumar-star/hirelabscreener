@@ -28,6 +28,7 @@ _MODULE_NAMES = [
     'mail_identity',   # per-recruiter Gmail + signature
     'google_mail',     # "Connect with Google": user's Gmail without an App Password
     'mcp_catalog',     # read-only API catalogue for the Claude connector (mcp_server.py)
+    'embed_google',    # moves the profile AI to Google and back, one company at a time (main admin)
     'embed_trial',     # Google AI trial: old and new profile AI side by side on 50 people (main admin)
     'screen_runs',     # Naukri Screener analyses kept for export / checking with Claude
     'ra_search',       # Research Agent: search history (numbered Naukri strings, results, new / repeat people)
