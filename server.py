@@ -5071,6 +5071,8 @@ GEMINI_CHAT_PRICING = [
 ]
 
 def _pricing_for(provider, model=''):
+    if model == 'gemini-embedding-2':
+        return {'in': 0.20, 'out': 0}
     if provider == 'gemini' and model and 'embed' not in model:
         ml = model.lower()
         for frag, rate in GEMINI_CHAT_PRICING:
