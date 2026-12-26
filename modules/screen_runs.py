@@ -17,8 +17,10 @@ from Claude: the connector reads /api/screen-runs ... with ats_read):
   * CSV (one row per card) and JSON (everything).
 
 Data: card text is stored REDACTED (no phone numbers, no e-mail addresses) and
-capped, as screen_feedback.py already does. Analyses older than 60 days are
-removed. Same access rules: own company, and a recruiter only sees analyses
+capped, as screen_feedback.py already does. Analyses are kept permanently:
+nothing here deletes them. The long AI instructions repeat with every batch, so
+each distinct text is stored once in ext_screen_prompts; older rows still hold
+their own copy in system_prompt. Same access rules: own company, and a recruiter only sees analyses
 of jobs assigned to them.
 
 Routes
@@ -41,7 +43,6 @@ from modules import register_migration
 bp = Blueprint('screen_runs', __name__)
 
 GROUP_MINUTES = 20
-KEEP_DAYS = 60
 CARD_CHARS = 1800
 
 
@@ -64,8 +65,21 @@ def migrate(conn):
         cards TEXT DEFAULT '[]',
         created_at TEXT DEFAULT ''
     )''')
+    conn.execute('''CREATE TABLE IF NOT EXISTS ext_screen_prompts (
+        company_id INTEGER NOT NULL DEFAULT 0,
+        hash TEXT NOT NULL,
+        text TEXT NOT NULL DEFAULT '',
+        created_at TEXT DEFAULT '',
+        PRIMARY KEY (company_id, hash)
+    )''')
+    # The last two answer the list and the "same analysis?" check without
+    # reading the card texts, so they stay fast as the history grows.
     for sql in ('CREATE INDEX IF NOT EXISTS idx_ext_screen_runs_grp ON ext_screen_runs(company_id, group_id)',
-                'CREATE INDEX IF NOT EXISTS idx_ext_screen_runs_m ON ext_screen_runs(company_id, mandate_id, id)'):
+                'CREATE INDEX IF NOT EXISTS idx_ext_screen_runs_m ON ext_screen_runs(company_id, mandate_id, id)',
+                'CREATE INDEX IF NOT EXISTS idx_ext_screen_runs_list ON ext_screen_runs(company_id, group_id, mandate_id, '
+                'created_at, n_cards, n_open, n_maybe, n_skip, user_id)',
+                'CREATE INDEX IF NOT EXISTS idx_ext_screen_runs_recent ON ext_screen_runs(company_id, user_id, mandate_id, '
+                'created_at, group_id)'):
         conn.execute(sql)
     conn.commit()
 
@@ -77,6 +91,29 @@ def _now():
 # ══════════════════════════════════════════════════════════════════════════
 #  SAVE (called by naukri_screen.screen_profiles; never breaks a screening)
 # ══════════════════════════════════════════════════════════════════════════
+def _keep_prompt(conn, co, text):
+    """Store the AI instructions once. Returns (hash, text for the row): the row
+    keeps its own copy only when the shared copy could not be stored."""
+    h = hashlib.sha256(text.encode('utf-8')).hexdigest()
+    if not text:
+        return h, ''
+    try:
+        conn.execute('INSERT OR IGNORE INTO ext_screen_prompts (company_id, hash, text, created_at) VALUES (?,?,?,?)',
+                     (co, h, text, ts()))
+        return h, ''
+    except Exception as exc:
+        print('[screen-runs] instructions kept in the row: %s' % exc)
+        return h, text
+
+
+def _prompt_of(conn, r):
+    if r['system_prompt']:
+        return r['system_prompt']
+    p = conn.execute('SELECT text FROM ext_screen_prompts WHERE company_id=? AND hash=?',
+                     (r['company_id'], r['prompt_hash'])).fetchone()
+    return p['text'] if p else ''
+
+
 def save_run(conn, m, profiles, clean, results, system_prompt, rules, limits):
     """Keep one screening batch. Returns the analysis (group) id, or 0."""
     try:
@@ -100,19 +137,17 @@ def save_run(conn, m, profiles, clean, results, system_prompt, rules, limits):
         now = _now()
         since = (now - datetime.timedelta(minutes=GROUP_MINUTES)).isoformat(timespec='seconds')
         last = conn.execute('SELECT group_id FROM ext_screen_runs WHERE company_id=? AND user_id=? AND mandate_id=? '
-                            'AND created_at>=? ORDER BY id DESC LIMIT 1', (co, uid, m['id'], since)).fetchone()
-        sp = system_prompt or ''
+                            'AND created_at>=? ORDER BY created_at DESC, id DESC LIMIT 1', (co, uid, m['id'], since)).fetchone()
+        prompt_hash, own_copy = _keep_prompt(conn, co, system_prompt or '')
         cur = conn.execute('INSERT INTO ext_screen_runs (company_id, user_id, mandate_id, group_id, n_cards, n_open, n_maybe, '
                            'n_skip, prompt_hash, system_prompt, rules, limits, cards, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                            (co, uid, m['id'], last['group_id'] if last else 0, len(cards), cnt['open'], cnt['maybe'],
-                            cnt['skip'], hashlib.sha1(sp.encode('utf-8')).hexdigest()[:12], sp,
+                            cnt['skip'], prompt_hash, own_copy,
                             json.dumps(list(rules or []), ensure_ascii=False), json.dumps(limits or {}, ensure_ascii=False, default=str),
                             json.dumps(cards, ensure_ascii=False, default=str), ts()))
         gid = last['group_id'] if last else cur.lastrowid
         if not last:
             conn.execute('UPDATE ext_screen_runs SET group_id=? WHERE id=?', (gid, cur.lastrowid))
-        old = (now - datetime.timedelta(days=KEEP_DAYS)).isoformat(timespec='seconds')
-        conn.execute('DELETE FROM ext_screen_runs WHERE company_id=? AND created_at<?', (co, old))
         conn.commit()
         return gid
     except Exception as exc:
@@ -148,8 +183,9 @@ def _analysis(conn, gid):
         for c in json.loads(r['cards'] or '[]'):
             c['batch'] = r['id']
             cards.append(c)
-        if r['system_prompt'] and r['system_prompt'] not in prompts:
-            prompts.append(r['system_prompt'])
+        p = _prompt_of(conn, r)
+        if p and p not in prompts:
+            prompts.append(p)
     from modules.card_facts import OPEN_AT, MAYBE_AT
     return {
         'ok': True, 'analysis_id': gid, 'mandate_id': rows[0]['mandate_id'],
@@ -306,7 +342,7 @@ def list_runs():
             r['analysis_id'] = r.pop('group_id')
     finally:
         conn.close()
-    return jsonify({'ok': True, 'analyses': rows, 'keep_days': KEEP_DAYS})
+    return jsonify({'ok': True, 'analyses': rows, 'keep_days': None})    # None = kept permanently
 
 
 @bp.route('/api/screen-runs/last')

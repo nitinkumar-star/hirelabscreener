@@ -1,6 +1,6 @@
 # Naukri Screener analyses: export and check with Claude
 
-Every **Analyze this page** in the Chrome extension (Naukri search page) is now kept in the ATS for 60 days. Batches from the same recruiter on the same job within 20 minutes count as one analysis.
+Every **Analyze this page** in the Chrome extension (Naukri search page) is kept in the ATS permanently. Batches from the same recruiter on the same job within 20 minutes count as one analysis.
 
 ## Where to export
 - **ATS:** open the job, go to **Job Breakdown**, then **Naukri screening analyses**. Each analysis has these buttons:
