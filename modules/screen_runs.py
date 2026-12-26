@@ -137,6 +137,8 @@ def save_run(conn, m, profiles, clean, results, system_prompt, rules, limits, st
                           'flags': r.get('flags') or [], 'parts': r.get('parts') or {}, 'facts': r.get('facts') or {},
                           'dupe': (r.get('dupe') or {}).get('label') if isinstance(r.get('dupe'), dict) else '',
                           'card': t})
+            if r.get('tags'):                    # function and product, modules/sa_map.py
+                cards[-1]['tags'] = r['tags']
         cnt = {v: sum(1 for c in cards if c['verdict'] == v) for v in ('open', 'maybe', 'skip')}
         # One writer at a time from here: the extension sends the batches of a page
         # together, and each used to miss the others and start its own analysis.
@@ -171,6 +173,8 @@ def save_run(conn, m, profiles, clean, results, system_prompt, rules, limits, st
     try:
         from modules.ra_people import save_people
         save_people(conn, cur.lastrowid, cards)
+        from modules.sa_map import after_save
+        after_save(conn, cur.lastrowid, cards)
     except Exception as exc:                 # the background loop saves them later
         print('[screen-runs] people not saved yet: %s: %s' % (type(exc).__name__, exc))
     return gid

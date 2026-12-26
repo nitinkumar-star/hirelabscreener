@@ -287,6 +287,9 @@ def _loop():
     while True:
         try:
             n = load_some()
+            if not n:                                  # then their function and product tags
+                from modules.sa_map import load_some as tag_some
+                n = tag_some()
         except Exception as e:
             print('[ra-people] loading paused: %s' % e)
             n = 0

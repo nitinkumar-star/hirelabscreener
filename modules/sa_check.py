@@ -249,6 +249,15 @@ def _facts(sc, p, card):
             'verdict': p['verdict'], 'score': p['score'], 'ai_reason': re.sub(r'^⚠ Already in HireLab.*?\. (?=\S)', '', p['reason'])[:200]}
 
 
+def _tag_line(t):
+    """'Sales; LV switchgear and panels; in the talent map', short for the check list."""
+    if not t:
+        return ''
+    ai = t['ai_says']
+    return '; '.join([t['function_name'], ', '.join(t['product_names']), 'in the talent map' if t['in_map'] else 'not in the talent map']
+                     + (['check tag, the AI says: ' + ', '.join([ai['function'] or 'not clear'] + ai['products'])] if ai else []))
+
+
 def _check_out(c):
     return {'opinion': c['opinion'], 'reason': c['reason'], 'admin_said': c['decision']} if c else None
 
@@ -274,9 +283,11 @@ def check_list(conn, co, gid):
     ats = _in_ats(conn, co, sc.m['id'], [{'n': p['n'], 'name': p['name'], 'card': c.get('card') or ''} for p, _w, c in page])
     seen = {r['id']: r['first_seen'] for r in conn.execute('SELECT id, first_seen FROM ra_people WHERE company_id=? AND first_run<? AND id IN (%s)' % ','.join('?' * len(page)),
                                                           [co, sc.first_run] + [p['pid'] for p, _w, _c in page])}
+    from modules.sa_map import tags_of
+    tags = tags_of(conn, co, [p['pid'] for p, _w, _c in page])
     rows, size = [], _size(out)
     for p, w, c in page:
-        x = dict(_facts(sc, p, c), why=[WHY[k] for k in w], in_ats=ats.get(p['n']), seen_before=(seen.get(p['pid']) or '')[:10],
+        x = dict(_facts(sc, p, c), why=[WHY[k] for k in w], person_id=p['pid'], tag=_tag_line(tags.get(p['pid'])), in_ats=ats.get(p['n']), seen_before=(seen.get(p['pid']) or '')[:10],
                  card=_short(c.get('card')), check=_check_out(sc.checks.get(p['pid'])))
         size += _size(x)
         if rows and size > PAGE_CHARS:
