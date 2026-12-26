@@ -25870,7 +25870,7 @@ async function _bdhDone(id, box){
     var list = (r && r.analyses) || [];
     var u = function(id, f, dl){ return API + '/screen-runs/' + id + '?format=' + f + (dl ? '&download=1' : ''); };
     var h = '<div class="sr-h">Naukri screening analyses</div>'
-      + '<div class="sr-sub">Every "Analyze this page" in the extension is kept for ' + ((r && r.keep_days) || 60) + ' days. '
+      + '<div class="sr-sub">Every "Analyze this page" in the extension is kept permanently. '
       + 'Export one and give it to Claude: it checks each verdict, the facts read from the cards and your rules, and suggests fixes. '
       + 'Claude can also read them through the HireLab connector.</div>';
     if (!list.length) h += '<div class="sr-empty">No analysis for this job yet. Run <b>Analyze this page</b> on a Naukri search page in the extension.</div>';
