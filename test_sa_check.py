@@ -161,29 +161,21 @@ def test_a_page_label_is_not_a_city_and_an_earlier_job_is_not_the_current_one(sr
     assert q(srv, "SELECT location FROM ra_people WHERE name='Asha Rao'")[0][0] == 'Pune'
 
 
-def test_the_effect_of_an_earlier_job_on_the_score_is_only_counted(srv):
-    breakdown(srv, target=['Demo Switchgear'], avoid=['Never Works'])
+def test_an_earlier_job_is_not_scored_as_the_current_one():
     from modules import card_facts as cf
-    limits, ai = {}, {'role_fit': 3, 'domain_fit': 2, 'core_fit': 2}
-    texts = {'Asha Rao': REAL % ('', 'Previous'), 'Dev Pillai': (REAL % ('', 'Previous')).replace('Asha Rao', 'Dev Pillai').replace('Demo Switchgear Pvt Ltd', 'Never Works'),
-             'Gita Shah': (REAL % ('', 'Current')).replace('Asha Rao', 'Gita Shah')}
-    lists = {'target': ['Demo Switchgear'], 'avoid': ['Never Works']}
-    got = {k: cf.combine(ai, cf.card_facts(t, limits, lists), limits) for k, t in texts.items()}
-    gid = screen(srv, [(t, got[k]['verdict'], got[k]['score']) for k, t in texts.items()])
-    for rid, cards in q(srv, 'SELECT id, cards FROM ext_screen_runs WHERE group_id=?', gid):
-        cards = json.loads(cards)
-        for c, k in zip(cards, texts):
-            c.update(parts=got[k]['parts'], reason=got[k]['reason'])
-        q(srv, 'UPDATE ext_screen_runs SET cards=? WHERE id=?', json.dumps(cards), rid)
-    before = q(srv, 'SELECT cards FROM ext_screen_runs WHERE group_id=?', gid)[0][0]
-    d = ok(cl(srv).get('/api/sa/score-effect'))
-    assert (d['cards'], d['no_current_job'], d['other_company_class'], d['score_changes']) == (3, 2, 2, 2)
-    # the counter works out today's score exactly as the screening did
-    assert got['Dev Pillai']['verdict'] == 'skip' and [(x['name'], x['was'], x['now']) for x in d['examples'] if x['name'] == 'Dev Pillai'] == [
-        ('Dev Pillai', 'skip %d' % got['Dev Pillai']['score'], 'skip %d' % got['Dev Pillai']['score'])]
-    assert d['verdicts']['skip to maybe'] == 1
-    assert q(srv, 'SELECT cards FROM ext_screen_runs WHERE group_id=?', gid)[0][0] == before
-    assert cl(srv, RIYA).get('/api/sa/score-effect').status_code == 403 and ok(cl(srv, OADMIN).get('/api/sa/score-effect'))['cards'] == 0
+    lists, ai = {'target': ['Demo Switchgear'], 'avoid': ['Never Works']}, {'role_fit': 4, 'domain_fit': 4, 'core_fit': 3}
+    def go(label, company):
+        f = cf.card_facts((REAL % ('', label)).replace('Demo Switchgear Pvt Ltd', company), {}, lists)
+        return f['company'], cf.combine(ai, f, {}), cf.facts_line(f)
+    now, was = go('Current', 'Demo Switchgear'), go('Previous', 'Demo Switchgear')
+    assert (now[0], was[0]) == ('target', 'ok') and now[1]['score'] - was[1]['score'] == 5
+    assert was[1]['flags'][0] == 'no current job shown' and 'NO CURRENT JOB' in was[2]
+    assert 'no current job shown' not in now[1]['flags'] and 'NO CURRENT JOB' not in now[2]
+    now, was = go('Current', 'Never Works'), go('Previous', 'Never Works')
+    assert (now[0], now[1]['verdict']) == ('avoid', 'skip') and (was[0], was[1]['verdict']) == ('avoid_past', 'open')
+    # a card with both jobs, or without labels, is scored as before
+    both = 'Asha Rao\n6y 0m\nCurrent\nSales Manager at Any Co\nPrevious\nEngineer at Never Works'
+    assert cf.company_class(both, lists)[0] == 'avoid_past' and cf.company_class('Asha Rao\nSales Manager at Demo Switchgear', lists)[0] == 'target'
 
 
 # ── checks and the admin's yes ────────────────────────────────────────────

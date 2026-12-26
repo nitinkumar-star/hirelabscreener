@@ -72,4 +72,4 @@ Revert the merge commit on GitHub. The new tables stay and are not used. Decisio
 ## Corrected after the first live check
 - Some cards showed the city "ai_text", a label of the Naukri page. The city is now read correctly, and people saved earlier are corrected once at the start.
 - A card that shows only an earlier job no longer counts as "works at a target company now". It says "no current job shown", with the last job. The Screen Naukri Page also leaves the current company empty for such a card.
-- **Not changed:** the screening AI's score still treats that earlier job as the current one (`company_class` in `card_facts.py`). Changing it changes verdicts, so it needs its own decision.
+- **Screening score (changed later, after counting the effect):** an earlier job is no longer scored as the current one. A past target company gives 7 points instead of 12, a past avoid company no longer forces a Skip, and the AI is told that the card shows no current job. Such cards carry the flag "no current job shown". On 3,797 saved cards, 397 had no current job and 10 verdicts would differ. Saved verdicts do not change; only new screenings use it.
