@@ -114,10 +114,11 @@ def _prompt_of(conn, r):
     return p['text'] if p else ''
 
 
-def save_run(conn, m, profiles, clean, results, system_prompt, rules, limits, string_id=0, info=None):
+def save_run(conn, m, profiles, clean, results, system_prompt, rules, limits, string_id=0, info=None, book=None):
     """Keep one screening batch. Returns the analysis (group) id, or 0.
     string_id: the search string this page belongs to (modules/ra_search.py), 0 =
     not recorded. Batches of different strings never share an analysis.
+    book: the family and all-position rules the AI also got (modules/ra_rules.py).
     info: a dict that receives the batch id (run_id)."""
     try:
         from modules.naukri_screen import redact
@@ -148,11 +149,12 @@ def save_run(conn, m, profiles, clean, results, system_prompt, rules, limits, st
                             (co, uid, m['id'], since, string_id)).fetchone()
         prompt_hash, own_copy = _keep_prompt(conn, co, system_prompt or '')
         cur = conn.execute('INSERT INTO ext_screen_runs (company_id, user_id, mandate_id, group_id, n_cards, n_open, n_maybe, '
-                           'n_skip, prompt_hash, system_prompt, rules, limits, cards, created_at, string_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                           'n_skip, prompt_hash, system_prompt, rules, limits, cards, created_at, string_id, rules_book) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                            (co, uid, m['id'], last['group_id'] if last else 0, len(cards), cnt['open'], cnt['maybe'],
                             cnt['skip'], prompt_hash, own_copy,
                             json.dumps(list(rules or []), ensure_ascii=False), json.dumps(limits or {}, ensure_ascii=False, default=str),
-                            json.dumps(cards, ensure_ascii=False, default=str), ts(), string_id))
+                            json.dumps(cards, ensure_ascii=False, default=str), ts(), string_id,
+                            json.dumps(book, ensure_ascii=False) if book else ''))
         gid = last['group_id'] if last else cur.lastrowid
         if not last:
             conn.execute('UPDATE ext_screen_runs SET group_id=? WHERE id=?', (gid, cur.lastrowid))
@@ -197,12 +199,17 @@ def _analysis(conn, gid):
     m = conn.execute('SELECT id, role, client, location FROM mandates WHERE id=? AND owner_id=?',
                      (rows[0]['mandate_id'], co)).fetchone()
     u = conn.execute('SELECT display_name, username FROM users WHERE id=?', (rows[0]['user_id'],)).fetchone()
-    cards, prompts = [], []
+    from modules.ra_rules import hide_shared
+    from modules.shared import is_company_admin
+    admin = is_company_admin()
+    cards, prompts, book = [], [], None
     for r in rows:
         for c in json.loads(r['cards'] or '[]'):
             c['batch'] = r['id']
             cards.append(c)
-        p = _prompt_of(conn, r)
+        p, book = _prompt_of(conn, r), json.loads(r['rules_book'] or 'null')
+        if p and not admin:                  # recruiters see the job's own rules only
+            p = hide_shared(p, book)
         if p and p not in prompts:
             prompts.append(p)
     from modules.card_facts import OPEN_AT, MAYBE_AT
@@ -214,6 +221,7 @@ def _analysis(conn, gid):
         'counts': {v: sum(1 for c in cards if c.get('verdict') == v) for v in ('open', 'maybe', 'skip', 'unknown')},
         'n_cards': len(cards), 'rules': json.loads(rows[-1]['rules'] or '[]'), 'limits': json.loads(rows[-1]['limits'] or '{}'),
         'thresholds': {'open_at': OPEN_AT, 'maybe_at': MAYBE_AT},
+        'company_rules': (book or {}).get('rules') or [] if admin else [],
         'instructions_to_ai': prompts, 'cards': cards,
     }
 
@@ -262,6 +270,10 @@ def to_markdown(a):
     L.append("## The recruiter's rules for this job (%d)" % len(a['rules']))
     L.extend(['- ' + str(r) for r in a['rules']] or ['(none)'])
     L.append('')
+    if a.get('company_rules'):
+        L.append('## Company rules that were also used (%d)' % len(a['company_rules']))
+        L.extend('- [%s] %s' % ('family' if r['level'] == 'family' else 'all positions', r['text']) for r in a['company_rules'])
+        L.append('')
     L.append('## The exact instructions the AI got (job, breakdown, rules, past decisions)')
     for n, p in enumerate(a['instructions_to_ai']):
         if len(a['instructions_to_ai']) > 1:

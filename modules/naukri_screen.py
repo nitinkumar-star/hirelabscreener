@@ -36,7 +36,7 @@ import threading
 from functools import wraps
 from flask import Blueprint, request, jsonify, session
 
-from modules.shared import get_db, ts, effective_company_id, real_user_id, _core
+from modules.shared import get_db, ts, effective_company_id, real_user_id, is_company_admin, _core
 from modules import register_migration
 
 bp = Blueprint('naukri_screen', __name__, url_prefix='/api/extension/screen')
@@ -106,14 +106,31 @@ def redact(text):
     return t.strip()
 
 
+def rule_text(r):
+    """One rule without its bullet or number."""
+    s = re.sub(r'^\s*(?:[-*•]|\d+[.)])\s*', '', str(r or '')).strip()
+    return re.sub(r'\s+', ' ', s)
+
+
+def rules_problem(rules):
+    """Why this list cannot be saved as it is, or ''. clean_rules() would cut it without a word."""
+    items = [rule_text(r) for r in (re.split(r'\n+', rules) if isinstance(rules, str) else rules or [])]
+    long = [s for s in items if len(s) > MAX_RULE_CHARS]
+    if long:
+        return 'Not saved: a rule can have at most %d characters. Shorten this one: "%s..."' % (MAX_RULE_CHARS, long[0][:60])
+    n = len({s.lower() for s in items if s})
+    if n > MAX_RULES:
+        return 'Not saved: this job can have %d rules, this would make %d. Remove one first.' % (MAX_RULES, n)
+    return ''
+
+
 def clean_rules(rules):
     """A list of short, unique, non-empty rule strings."""
     out, seen = [], set()
     if isinstance(rules, str):
         rules = [r for r in re.split(r'\n+', rules)]
     for r in rules or []:
-        s = re.sub(r'^\s*(?:[-*•]|\d+[.)])\s*', '', str(r or '')).strip()
-        s = re.sub(r'\s+', ' ', s)[:MAX_RULE_CHARS]
+        s = rule_text(r)[:MAX_RULE_CHARS]
         if s and s.lower() not in seen:
             seen.add(s.lower())
             out.append(s)
@@ -401,7 +418,7 @@ def _get_state(conn, mid):
     return clean_rules(rules), chat if isinstance(chat, list) else [], r['updated_at'] or '', r['updated_by'] or 0
 
 
-def _save_state(conn, mid, rules, chat):
+def _save_state(conn, mid, rules, chat, via='extension'):
     conn.execute('''INSERT INTO ext_screen_rules (company_id, mandate_id, rules, chat, updated_by, updated_at)
                     VALUES (?,?,?,?,?,?)
                     ON CONFLICT(company_id, mandate_id) DO UPDATE SET
@@ -409,6 +426,18 @@ def _save_state(conn, mid, rules, chat):
                       updated_by=excluded.updated_by, updated_at=excluded.updated_at''',
                  (effective_company_id(), mid, json.dumps(clean_rules(rules)),
                   json.dumps((chat or [])[-MAX_CHAT_KEEP:]), int(real_user_id() or 0), ts()))
+    try:                                     # who changed which rule (modules/ra_rules.py)
+        from modules.ra_rules import mirror
+        conn.execute('SAVEPOINT rule_history')
+        mirror(conn, effective_company_id(), mid, via)
+        conn.execute('RELEASE rule_history')
+    except Exception as e:                   # the rules are saved; the history catches up when it is opened
+        print('[naukri-screen] rule history not saved: %s: %s' % (type(e).__name__, e))
+        try:
+            conn.execute('ROLLBACK TO rule_history')
+            conn.execute('RELEASE rule_history')
+        except Exception:
+            pass
     conn.commit()
 
 
@@ -612,6 +641,8 @@ def screen_cards(conn, core, m, profiles, string_id=None):
         from modules.ra_search import string_for_page
         string_id = string_for_page(conn, m['id'])
     rules, _chat, _a, _b = _get_state(conn, m['id'])
+    from modules.ra_rules import for_ai
+    ai_rules = for_ai(conn, m['id'], rules)  # + the family's and the company's rules
     from modules import card_facts as cf
     prof = {}
     try:
@@ -631,9 +662,9 @@ def screen_cards(conn, core, m, profiles, string_id=None):
     from modules.match_text import resolve_companies
     companies = resolve_companies(prof.get('companies'), m['client'] if 'client' in m.keys() else '')
     facts = {c['key']: cf.card_facts(c['text'], limits, companies) for c in clean}
-    system = SCREEN_PROMPT_V2.format(budget=budget_line(m), rules=_rules_text(rules), job=job_brief(core, m),
+    system = SCREEN_PROMPT_V2.format(budget=budget_line(m), rules=ai_rules['text'], job=job_brief(core, m),
                                      breakdown=breakdown, past=past_decisions(conn, m['id']))
-    relaxed_ok = cf.rules_mention_budget(rules)
+    relaxed_ok = cf.rules_mention_budget(ai_rules['rules'])
 
     def build(chunk_keys, raw):
         rub = rubric_items(raw, chunk_keys)
@@ -685,7 +716,7 @@ def screen_cards(conn, core, m, profiles, string_id=None):
     analysis_id, export_url, info = 0, '', {}
     try:
         from modules.screen_runs import save_run
-        analysis_id = save_run(conn, m, profiles, clean, results, system, rules, limits, string_id, info)
+        analysis_id = save_run(conn, m, profiles, clean, results, system, rules, limits, string_id, info, ai_rules['book'])
         if analysis_id:
             import os as _os
             base = (_os.environ.get('PUBLIC_BASE_URL') or request.host_url).rstrip('/')
@@ -700,7 +731,7 @@ def screen_cards(conn, core, m, profiles, string_id=None):
         conn.commit()
     except Exception as e:
         print('[naukri-screen] log failed: %s' % e)
-    return {'results': results, 'rules_used': len(rules), 'duplicates': n_dupes,
+    return {'results': results, 'rules_used': len(ai_rules['rules']), 'duplicates': n_dupes,
             'analysis_id': analysis_id, 'export_url': export_url, 'run_id': info.get('run_id') or 0}
 
 
@@ -754,7 +785,11 @@ def screen_chat():
             return _err('Too many chat messages in the last 10 minutes. Wait a little and retry.', 429)
         rules, chat, _a, _b = _get_state(conn, m['id'])
 
-        ctx = ''
+        ctx, shared = '', set()
+        from modules import ra_rules
+        book = ra_rules.for_ai(conn, m['id'], rules)['book']
+        if book:
+            shared = {ra_rules.key(r['text']) for r in book['rules']} - {ra_rules.key(r) for r in rules}
         items = d.get('context') if isinstance(d.get('context'), list) else []
         if items:
             lines = []
@@ -765,6 +800,9 @@ def screen_chat():
                                                    str(it.get('score') or ''), redact(it.get('reason'))[:160]))
             if lines:
                 ctx = '\nLatest verdicts on the recruiter\'s screen:\n' + '\n'.join(lines) + '\n'
+
+        if book and is_company_admin():
+            ctx += '\nCompany rules that also apply. They are kept elsewhere: never add them to the list.\n' + book['text'] + '\n'
 
         history = []
         for h in chat[-10:]:
@@ -788,7 +826,20 @@ def screen_chat():
             return _ai_error(core, exc)
 
         reply = re.sub(r'\s+', ' ', str(j.get('reply') or '')).strip()[:600] or 'Done.'
-        new_rules = clean_rules(j.get('rules')) if isinstance(j.get('rules'), list) else rules
+        new_rules, problem = rules, ''
+        if isinstance(j.get('rules'), list):
+            problem = rules_problem(j['rules'])
+            if not problem:
+                new_rules = clean_rules([r for r in j['rules'] if ra_rules.key(rule_text(r)) not in shared])
+            elif not j.get('changed'):
+                problem = ''
+        now_rules, chat, _a, _b = _get_state(conn, m['id'])      # the AI took a while: did someone else change them?
+        if now_rules != rules:
+            if new_rules != rules:
+                problem = 'Not saved: the rules were changed by someone else just now. Please send it again.'
+            rules = new_rules = now_rules
+        if problem:
+            reply = problem
         changed = new_rules != rules
         # A question must never wipe the list: an empty answer with no explicit
         # change keeps what was there.
@@ -814,6 +865,9 @@ def screen_rules():
         m, err = _load_mandate(conn, d.get('mandate_id'))
         if err:
             return err
+        problem = rules_problem(d.get('rules'))
+        if problem:
+            return _err(problem, 400)
         rules, chat, _a, _b = _get_state(conn, m['id'])
         new_rules = clean_rules(d.get('rules') or [])
         if d.get('clear_chat'):

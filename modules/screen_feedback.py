@@ -252,7 +252,7 @@ def suggest_rules():
                 it = {'rule': it}
             if not isinstance(it, dict):
                 continue
-            r = ns.clean_rules([it.get('rule')])
+            r = [] if ns.rules_problem([it.get('rule')]) else ns.clean_rules([it.get('rule')])
             if r and r[0].lower() not in have:
                 out.append({'rule': r[0], 'why': re.sub(r'\s+', ' ', str(it.get('why') or ''))[:160]})
             if len(out) >= 5:

@@ -23,6 +23,7 @@
 <script src="/call-desk.js"></script>
 <script src="/screen-page.js" defer></script>
 <script src="/ra-ui.js" defer></script>
+<script src="/ra-rules-ui.js" defer></script>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function(){
@@ -25860,6 +25861,7 @@ async function _bdhDone(id, box){
   // Skill Engine: the skill spec shows under the breakdown in every state (also when the breakdown failed)
   function skillSpec(el, m){ try { if (window.SkillEngine) SkillEngine.mountSpec(m.id, el.querySelector('.jb-wrap') || el); } catch (e) {}
     try { mountScreenRuns(m.id, el.querySelector('.jb-wrap') || el); } catch (e) {}
+    try { if (window.RARules) RARules.mount(m.id, el.querySelector('.jb-wrap') || el); } catch (e) {}
     try { if (window.RASearch) RASearch.mount(m.id, el.querySelector('.jb-wrap') || el); } catch (e) {} }
 
   // Naukri screening analyses (modules/screen_runs.py): export one to check it with Claude.
