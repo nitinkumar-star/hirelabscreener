@@ -42,6 +42,7 @@ _MODULE_NAMES = [
     'sa_links',        # Screening Agent: which Naukri card and search string a CV came from
     'sa_check',        # Screening Agent: check list, SA's checks, CVs to open, results of CVs
     'sa_map',          # Screening Agent: function and product tags, Naukri Talent Map
+    'sa_map_admin',    # Screening Agent: nearby list of the map, deleting a person, AI for unclear functions
     'mail_guard',      # per-job switch: automated e-mails OFF for that job's candidates
     'user_templates',  # per-recruiter email / WhatsApp templates
     'call_intel',      # saved call analyses (report + recording)

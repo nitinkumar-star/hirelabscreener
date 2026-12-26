@@ -15,7 +15,8 @@ Admin     a correction wins and no later screening changes it. The old tag, who 
           when are kept in sa_tag_log.
 
 In the map: people whose function is the function of a job they were screened for,
-or near it (match_text.NEARBY), for every product. All others stay only in the
+or near it (NEARBY of match_text unless the admin changed the list for this map,
+modules/sa_map_admin.py), for every product. All others stay only in the
 search history. sa_tags.job_functions collects the functions of those jobs, so a
 person enters when a matching job sees them later.
 
@@ -73,7 +74,7 @@ def migrate(conn):
     for sql in (
         '''CREATE TABLE IF NOT EXISTS sa_tags (
             person_id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL,
-            function TEXT DEFAULT '', function_from TEXT DEFAULT '',      -- title | ai | skills | admin
+            function TEXT DEFAULT '', function_from TEXT DEFAULT '',      -- title | ai | skills | ai_check | admin
             products TEXT DEFAULT ',', product_from TEXT DEFAULT '',      -- card | ai | admin
             title TEXT DEFAULT '', title_function TEXT DEFAULT '', card_products TEXT DEFAULT ',',
             ai_function TEXT DEFAULT '', ai_products TEXT DEFAULT ',',
@@ -94,6 +95,10 @@ def migrate(conn):
             decided_by INTEGER DEFAULT 0, decided_at TEXT DEFAULT ''
         )''',
         'CREATE INDEX IF NOT EXISTS idx_sa_tag_log ON sa_tag_log(company_id, status, person_id)',
+        # people the admin deleted: only the number of the emptied record
+        "CREATE TABLE IF NOT EXISTS sa_deleted (person_id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, deleted_by INTEGER DEFAULT 0, deleted_at TEXT DEFAULT '')",
+        # people already sent to the AI by "AI for unclear functions": nobody is paid for twice
+        "CREATE TABLE IF NOT EXISTS sa_ai_asked (person_id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, status TEXT DEFAULT 'asking', at TEXT DEFAULT '')",
         "CREATE TABLE IF NOT EXISTS sa_settings (company_id INTEGER NOT NULL, key TEXT NOT NULL, value TEXT DEFAULT '', updated_by INTEGER DEFAULT 0, updated_at TEXT DEFAULT '', PRIMARY KEY (company_id, key))",
     ):
         conn.execute(sql)
@@ -178,8 +183,22 @@ def clean_ai(v):
     return {'function': f if f in mt.FUNCTIONS else '', 'products': [k for k in dict.fromkeys(str(x or '').strip().lower() for x in p) if k in PRODUCTS][:MAX_PRODUCTS]}
 
 
-def _in_map(function, job_functions):
-    return int(any(mt.relation(function, j) in ('same', 'nearby') for j in job_functions))
+def nearby(conn, co):
+    """{job function: [functions near it]} for this map: the admin's list, else the one of match_text."""
+    try:
+        own = json.loads(_get(conn, co, 'nearby') or '{}')
+    except ValueError:
+        own = {}
+    return {j: [f for f in own.get(j, mt.NEARBY.get(j, ())) if f in mt.FUNCTIONS and f != j] for j in mt.FUNCTIONS}
+
+
+def _in_map(function, job_functions, near):
+    return int(bool(function) and any(function == j or function in near.get(j, ()) for j in job_functions))
+
+
+def _deleted(conn, ids):
+    """Those of these people whom the admin deleted (modules/sa_map_admin.py): never tagged again."""
+    return {r[0] for r in conn.execute('SELECT person_id FROM sa_deleted WHERE person_id IN (%s)' % ','.join('?' * len(ids)), ids)} if ids else set()
 
 
 def _labels(function, products):
@@ -192,7 +211,7 @@ def _now_text(card, previous):
     return t.replace(previous, ' ') if len(previous or '') > 3 else t
 
 
-def _row(old, p, card, run_id, job_fn):
+def _row(old, p, card, run_id, job_fn, near):
     """The new sa_tags values of one person after one card. p: ra_people row. old: sa_tags row or None."""
     from modules.card_facts import previous_only
     from modules.talent_map import company_key
@@ -201,7 +220,7 @@ def _row(old, p, card, run_id, job_fn):
     if job_fn and job_fn not in jobs:
         jobs.append(job_fn)
     if old and run_id < old['from_run']:                # an older page: only its job counts
-        return dict(old, job_functions=_pack(jobs), in_map=_in_map(old['function'], jobs))
+        return dict(old, job_functions=_pack(jobs), in_map=_in_map(old['function'], jobs, near))
     ai = clean_ai(card.get('tags'))
     same_title = old.get('title') == p['title']
     ai_f = ai['function'] or (old.get('ai_function') or '' if same_title else '')
@@ -214,7 +233,9 @@ def _row(old, p, card, run_id, job_fn):
         fn, f_from, clash = old['function'], 'admin', False
     else:
         fn, f_from = t_f or ai_f or s_f, 'title' if t_f else 'ai' if ai_f else 'skills' if s_f else ''
-        clash = clash or bool(s_f)                       # a guess is always for the admin to check
+        if f_from == 'ai' and not ai['function'] and old.get('function_from') == 'ai_check':
+            f_from = 'ai_check'                          # asked later, from title and skills only
+        clash = clash or f_from in ('skills', 'ai_check')    # a guess is always for the admin to check
     if old.get('product_from') == 'admin':
         pr, p_from = _unpack(old['products']), 'admin'
     else:
@@ -224,7 +245,7 @@ def _row(old, p, card, run_id, job_fn):
     cities = [x for x in dict.fromkeys(mt.city(c) for c in mt.split_places(p['location'])) if x and x != 'india'][:8]
     return {'function': fn, 'function_from': f_from, 'products': _pack(pr), 'product_from': p_from, 'title': p['title'], 'title_function': t_f, 'card_products': _pack(c_p),
             'ai_function': ai_f, 'ai_products': _pack(ai_p), 'needs_check': int(clash), 'no_current_job': int(previous_only(card.get('card') or '')),
-            'job_functions': _pack(jobs), 'in_map': _in_map(fn, jobs), 'company_key': company_key(p['company']), 'city': cities[0] if cities else '', 'cities': _pack(cities),
+            'job_functions': _pack(jobs), 'in_map': _in_map(fn, jobs, near), 'company_key': company_key(p['company']), 'city': cities[0] if cities else '', 'cities': _pack(cities),
             'labels': _labels(fn, pr), 'from_run': run_id}
 
 
@@ -259,10 +280,11 @@ def tag_run(conn, run_id, cards=None):
         people = [dict(p, location=better[p['id']][0], key_skills=better[p['id']][1]) if p['id'] in better else p for p in people]
     _lock(conn)
     try:
-        conn.executemany('UPDATE ra_people SET location=?, key_skills=? WHERE id=?', list(better.values()))
-        for p in people:
+        gone, near = _deleted(conn, [p['id'] for p in people]), nearby(conn, co)      # inside the lock: a person may just have been deleted
+        conn.executemany('UPDATE ra_people SET location=?, key_skills=? WHERE id=?', [v for k, v in better.items() if k not in gone])
+        for p in (p for p in people if p['id'] not in gone):
             old = conn.execute('SELECT * FROM sa_tags WHERE person_id=?', (p['id'],)).fetchone()
-            v = dict(_row(old, p, cards[p['card_no']] if p['card_no'] < len(cards) else {}, run_id, job_fn), person_id=p['id'], company_id=co, updated_at=ts())
+            v = dict(_row(old, p, cards[p['card_no']] if p['card_no'] < len(cards) else {}, run_id, job_fn, near), person_id=p['id'], company_id=co, updated_at=ts())
             conn.execute('INSERT OR REPLACE INTO sa_tags (%s) VALUES (%s)' % (', '.join(v), ','.join('?' * len(v))), list(v.values()))
         conn.execute('INSERT OR REPLACE INTO sa_tag_runs (run_id, company_id, mandate_id, job_function, rev) VALUES (?,?,?,?,?)', (run_id, co, r['mandate_id'], job_fn, TAG_REV))
         conn.commit()
@@ -535,7 +557,7 @@ def tag_out(t):
     ai = {'function': mt.FUNCTIONS.get(t['ai_function'], ''), 'products': [PRODUCTS[k] for k in _unpack(t['ai_products']) if k in PRODUCTS]}
     return {'function': t['function'], 'function_name': mt.FUNCTIONS.get(t['function'], 'not clear'), 'function_from': t['function_from'], 'products': _unpack(t['products']),
             'product_names': [PRODUCTS[k] for k in _unpack(t['products']) if k in PRODUCTS] or ['not shown'], 'product_from': t['product_from'], 'check_tag': bool(t['needs_check']),
-            'ai_says': ai if t['needs_check'] and (ai['function'] or ai['products']) else None, 'guess': t['function_from'] == 'skills', 'in_map': bool(t['in_map'])}
+            'ai_says': ai if t['needs_check'] and t['function_from'] != 'ai_check' and (ai['function'] or ai['products']) else None, 'guess': t['function_from'] in ('skills', 'ai_check'), 'in_map': bool(t['in_map'])}
 
 
 def tags_of(conn, co, ids):
@@ -583,7 +605,8 @@ def read_map(conn, co):
            'counts': {k: n[k] or 0 for k in ('everyone', 'in_map', 'check_tag', 'not_clear')},
            'screenings_left_to_tag': conn.execute("SELECT COUNT(*) FROM ext_screen_runs r WHERE r.company_id=? AND NOT EXISTS (SELECT 1 FROM sa_tag_runs t WHERE t.run_id=r.id AND t.rev=?)", (co, TAG_REV)).fetchone()[0]}
     if not brief:
-        out.update(functions=mt.FUNCTIONS, products=PRODUCTS, waiting=_waiting(conn, co), ai=_ai_state(conn, co),
+        from modules import sa_map_admin
+        out.update(nearby=sa_map_admin.nearby_out(conn, co), unclear_ai=sa_map_admin.unclear_state(conn, co), functions=mt.FUNCTIONS, products=PRODUCTS, waiting=_waiting(conn, co), ai=_ai_state(conn, co),
                    jobs_without_function=[r[0] for r in conn.execute("SELECT DISTINCT m.role FROM sa_tag_runs t JOIN mandates m ON m.id=t.mandate_id AND m.owner_id=t.company_id WHERE t.company_id=? AND t.job_function='' LIMIT 10", (co,))])
     return out
 
@@ -612,7 +635,7 @@ def _wanted(t, d):
 
 def _write(conn, t, f, p):
     conn.execute("UPDATE sa_tags SET function=?, function_from='admin', products=?, product_from='admin', needs_check=0, in_map=?, labels=?, updated_at=? WHERE person_id=?",
-                 (f, _pack(p), _in_map(f, _unpack(t['job_functions'])), _labels(f, p), ts(), t['person_id']))
+                 (f, _pack(p), _in_map(f, _unpack(t['job_functions']), nearby(conn, t['company_id'])), _labels(f, p), ts(), t['person_id']))
 
 
 @bp.route('/<int:pid>/tag', methods=['POST'])

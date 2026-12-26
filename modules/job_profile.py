@@ -517,7 +517,7 @@ def liked_examples(conn, m, n=8):
     if len(out) < n:
         try:
             rows = conn.execute("SELECT card_text FROM screen_feedback WHERE company_id=? AND mandate_id=? "
-                                "AND (my_verdict='open' OR downloaded=1) ORDER BY id DESC LIMIT ?",
+                                "AND (my_verdict='open' OR downloaded=1) AND card_text<>'' ORDER BY id DESC LIMIT ?",
                                 (effective_company_id(), m['id'], n - len(out))).fetchall()
             for r in rows:
                 first = ' / '.join([l.strip() for l in str(r['card_text'] or '').split('\n') if l.strip()][:4])

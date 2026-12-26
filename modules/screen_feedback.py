@@ -223,7 +223,7 @@ def suggest_rules():
             return err
         rows = conn.execute("SELECT card_text, ai_verdict, my_verdict, reason, downloaded FROM screen_feedback "
                             "WHERE company_id=? AND mandate_id=? AND my_verdict IN ('open','skip') AND ai_verdict IN ('open','maybe','skip') "
-                            "AND ai_verdict != my_verdict ORDER BY id DESC LIMIT 25",
+                            "AND ai_verdict != my_verdict AND card_text<>'' ORDER BY id DESC LIMIT 25",
                             (effective_company_id(), m['id'])).fetchall()
         if len(rows) < 3:
             return jsonify({'ok': True, 'rules': [], 'note': 'Need at least 3 cards where you and the AI disagreed. Keep marking ✓ / ✗.'})
@@ -273,7 +273,7 @@ def export_feedback():
     try:
         co = effective_company_id()
         args = [co]
-        q = "SELECT * FROM screen_feedback WHERE company_id=? AND my_verdict IN ('open','skip')"
+        q = "SELECT * FROM screen_feedback WHERE company_id=? AND my_verdict IN ('open','skip') AND card_text<>''"
         if request.args.get('mandate_id') not in (None, ''):
             try:
                 args.append(int(request.args.get('mandate_id')))

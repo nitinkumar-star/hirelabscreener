@@ -1,6 +1,6 @@
 /*
  * Naukri Talent Map (#naukri-map): people seen in Naukri screenings, by function and product. Company admins only.
- * Server: modules/sa_map.py. Look and helpers: ra-ui.js.
+ * Server: modules/sa_map.py, modules/sa_map_admin.py. Look and helpers: ra-ui.js.
  *   NaukriMap.open()
  */
 (function () {
@@ -37,7 +37,7 @@
       + '<div data-hist class="ra-sub"></div><div class="ra-btns" style="margin:0"><button class="btn btn-g">Save tag</button><button class="btn btn-o" type="button" data-nm="close">Cancel</button><span class="ra-err" role="alert"></span></div></form>';
   }
   function row(x) {
-    var t = x.tag, ai = t.ai_says, by = { admin: 'set by you', ai: 'from the AI', skills: 'a guess from the key skills' };
+    var t = x.tag, ai = t.ai_says, by = { admin: 'set by you', ai: 'from the AI', skills: 'a guess from the key skills', ai_check: 'a guess by the AI' };
     return '<div class="ra-s" data-p="' + x.person_id + '"><div style="overflow-wrap:anywhere"><b>' + h(x.name) + '</b>' + (x.title || x.company ? ', ' + h([x.title, x.company].filter(Boolean).join(' at ')) : '')
       + (x.experience != null ? ', ' + h(x.experience) + ' yrs' : '') + (x.city ? ', ' + h(x.city) : '') + '</div>'
       + '<div class="ra-line" style="margin-top:6px">' + tag(h(t.function_name) + (by[t.function_from] ? ' (' + by[t.function_from] + ')' : ''), t.function && !t.guess ? 'on' : 'warn') + t.product_names.map(function (p) { return tag(h(p)); }).join('')
@@ -47,7 +47,7 @@
       + '<div class="ra-sub">Last seen ' + h(x.last_seen) + '. Found by: ' + h(x.searches.join('; ')) + (x.more_searches ? ' and ' + x.more_searches + ' more' : '') + '</div>'
       + (ai ? '<div class="ra-res"><b>Check tag.</b> The AI says: ' + h([ai.function || 'function not clear'].concat(ai.products.length ? ai.products : ['product not shown']).join(', ')) + '</div>' : '')
       + '<div class="ra-btns">' + (t.guess ? '<button class="btn btn-g" data-nm="keep">The guess is right</button>' : '') + (ai ? (t.guess ? '' : '<button class="btn btn-g" data-nm="keep">Keep the title\u2019s tag</button>') + '<button class="btn btn-o" data-nm="ai">Use the AI\u2019s tag</button>' : '')
-      + '<button class="btn btn-o" data-nm="edit">Change tag</button><span class="ra-err" role="alert"></span></div><div data-slot></div></div>';
+      + '<button class="btn btn-o" data-nm="edit">Change tag</button><button class="btn btn-o" data-nm="del">Delete this person</button><span class="ra-err" role="alert"></span></div><div data-slot></div></div>';
   }
   function counts(list, key, title) {
     return '<div><div class="ra-sec">' + title + '</div>' + (list.map(function (x) {
@@ -73,6 +73,42 @@
       + (c || a.on ? '<button class="btn ' + (a.on ? 'btn-o' : 'btn-g') + '" data-nm="switch">' + (a.on ? 'Switch OFF' : 'Switch ON') + '</button>' : '') + '<span class="ra-err" role="alert"></span></div></details>';
   }
 
+  function nearCard(d, open) {
+    var L = d.nearby.list, names = function (a) { return a.map(function (k) { return d.functions[k]; }).join(', '); };
+    return '<details class="ra-card" data-near' + (open ? ' open' : '') + '><summary><b>Nearby functions: ' + (d.nearby.original ? 'the original list' : 'changed by you') + '</b></summary>'
+      + '<div class="ra-sub">A person enters the map when their function is the function of the job, or near it. This list is only for this map. Matching Candidates does not change.</div>'
+      + Object.keys(L).map(function (j) {
+        return '<div class="ra-s" data-j="' + j + '" style="padding:6px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><div style="overflow-wrap:anywhere;min-width:0"><b>' + h(d.functions[j]) + ' job:</b> ' + (h(names(L[j])) || 'nothing is near it') + '</div>'
+          + '<button class="nm-link" style="flex:none;padding:6px 0" data-nm="near" aria-label="Change nearby functions of ' + h(d.functions[j]) + '">Change</button></div><div data-slot></div></div>'; }).join('')
+      + (d.nearby.original ? '' : '<div class="ra-s" data-j=""><div class="ra-btns"><button class="btn btn-o" data-nm="near-effect">Back to the original list</button><span class="ra-err" role="alert"></span></div><div data-effect></div></div>') + '</details>';
+  }
+  function nearEditor(d, j) {
+    return '<div class="nm-e"><div class="nm-p">' + Object.keys(d.functions).filter(function (k) { return k !== j; }).map(function (k) {
+      return '<label><input type="checkbox" value="' + k + '"' + (d.nearby.list[j].indexOf(k) >= 0 ? ' checked' : '') + '>' + h(d.functions[k]) + '</label>'; }).join('')
+      + '</div><div class="ra-btns" style="margin:0"><button class="btn btn-g" data-nm="near-effect">Show the effect</button><button class="btn btn-o" data-nm="near-close">Cancel</button><span class="ra-err" role="alert"></span></div><div data-effect role="status"></div></div>';
+  }
+  function people(x) { return n(x) + (x === 1 ? ' person' : ' people'); }
+  function delBox(x) {
+    var li = ['Name, title, company, city, skills and tags', n(x.cards) + (x.cards === 1 ? ' Naukri card' : ' Naukri cards') + ' in ' + n(x.screenings) + (x.screenings === 1 ? ' screening' : ' screenings')];
+    if (x.decisions) li.push(n(x.decisions) + ' of your Open / Skip decisions: the card text and reason');
+    if (x.ai_instructions) li.push('Their lines in ' + n(x.ai_instructions) + ' saved AI instructions');
+    if (x.checks) li.push('The notes of ' + n(x.checks) + ' SA checks and CV list entries');
+    return '<div class="nm-e" data-del><div><b>Delete ' + h(x.name) + '?</b> This cannot be undone.</div><div class="ra-sub">This goes:<ul style="margin:4px 0 0 18px;padding:0">' + li.map(function (i) { return '<li>' + i + '</li>'; }).join('') + '</ul></div>'
+      + '<div class="ra-sub">This stays: the counts of your reports, without the name. Backup files made earlier keep the data until those files are deleted. Notes written by hand are not searched. If the person is seen on Naukri again, they come back as a new person.</div>'
+      + (x.in_ats ? '<div class="ra-res"><b>Also in the ATS:</b> ' + h([x.in_ats.job, x.in_ats.client, x.in_ats.stage].filter(Boolean).join(', ')) + '. That candidate and the CV are <b>not</b> deleted here.</div>' : '')
+      + (x.same_name_other_people ? '<div class="ra-res">' + people(x.same_name_other_people) + ' with the same name will stay. If it is the same person, delete that record too.</div>' : '')
+      + (x.same_name_not_sure ? '<div class="ra-res">' + n(x.same_name_not_sure) + ' saved cards have the same name but another company. They stay, because it is not certain that it is the same person.</div>' : '')
+      + '<div class="ra-btns" style="margin:0"><button class="btn btn-o" style="color:#b42318!important;border-color:#b42318!important" data-nm="del-yes">Delete for good</button><button class="btn btn-o" data-nm="close">Cancel</button><span class="ra-err" role="alert"></span></div></div>';
+  }
+  function unclearCard(u, open) {
+    if (!u) return '';
+    return '<details class="ra-card" data-unclear' + (open ? ' open' : '') + '><summary><b>AI for unclear functions: ' + people(u.people) + ' to ask</b></summary>'
+      + '<div class="ra-sub">The AI reads title, company and key skills. The name is not sent. Its answers appear under Check tag, and your own tags do not change. Nobody is sent twice.</div>'
+      + (u.people ? '<div class="ra-res"><b>' + people(u.people) + ', ' + n(u.calls) + (u.calls === 1 ? ' AI call' : ' AI calls') + ', about \u20b9' + n(u.cost_inr) + ' at most</b> with ' + h(u.ai) + '. This is an estimate. Nothing is sent before you press the button.</div>' : '')
+      + (u.tagged || u.no_answer ? '<div class="ra-sub">So far: ' + n(u.tagged) + ' got a function, ' + n(u.no_answer) + ' stayed unclear. Spent: \u20b9' + h(u.spent_inr.toFixed(2)) + '.</div>' : '')
+      + (u.people ? '<div class="ra-btns"><button class="btn btn-g" data-nm="ask">Yes, run</button><button class="btn btn-o" data-nm="stop" style="display:none">Stop</button><span class="ra-sub" data-run role="status"></span><span class="ra-err" role="alert"></span></div>' : '') + '</details>';
+  }
+
   async function draw(page, st) {
     var d = await req('GET', '/sa/map?' + query(st));
     if (!d || !d.ok) {
@@ -91,7 +127,8 @@
       + '<details class="ra-card"' + (shut ? '' : ' open') + '><summary><b>Companies and cities</b></summary><div class="nm-two">' + counts(d.by_company, 'company', 'By company') + counts(d.by_city, 'city', 'By city') + '</div></details>'
       + '<div class="ra-card" data-list><div class="ra-h">People found: ' + n(d.total) + '</div>' + (d.people.map(row).join('') || '<div class="ra-sub">Nobody matches. Remove a filter or try fewer words.</div>')
       + (d.total > d.people.length ? '<div class="ra-btns"><button class="btn btn-o" data-nm="prev"' + (d.offset ? '' : ' disabled') + '>Previous</button><button class="btn btn-o" data-nm="next"' + (d.next_offset ? '' : ' disabled') + '>Next</button><span class="ra-sub">'
-        + n(d.offset + 1) + ' to ' + n(d.offset + d.people.length) + '</span></div>' : '') + '</div>' + aiCard(d.ai);
+        + n(d.offset + 1) + ' to ' + n(d.offset + d.people.length) + '</span></div>' : '') + '</div>' + nearCard(d, st.nearOpen) + unclearCard(d.unclear_ai, st.askOpen) + aiCard(d.ai);
+    var stop = false;
     var go = function (x) { return draw(page, Object.assign({}, st, { offset: 0 }, x)); };
     page.querySelector('[data-f]').onsubmit = function (e) {
       e.preventDefault(); var f = this.elements, x = {}; KEYS.slice(1).forEach(function (k) { x[k] = f[k].value.trim(); }); go(x);
@@ -121,7 +158,46 @@
           return h({ done: 'Changed', suggested: 'Suggested', rejected: 'Suggestion refused' }[i.status]) + ' by ' + h(i.by) + ', ' + h(RASearch.when(i.at)) + ': ' + h(i.old.join(', ')) + ' &rarr; ' + h(i['new'].join(', ')); }).join('<br>');
         return;
       }
+      if (k === 'near') { el = b.closest('[data-j]'); el.querySelector('[data-slot]').innerHTML = nearEditor(d, el.getAttribute('data-j')); el.querySelector('input').focus(); return; }
+      if (k === 'near-close') { b.closest('[data-slot]').innerHTML = ''; return; }
+      if (k === 'stop') { stop = true; b.disabled = true; b.textContent = 'Stopping after this call\u2026'; return; }
       b.disabled = true;
+      if (k === 'del') {
+        r = await req('GET', '/sa/map/' + x.person_id + '/delete'); b.disabled = false;
+        if (!r || !r.ok) { box.querySelector('.ra-err').textContent = err(r); return; }
+        el.querySelector('[data-slot]').innerHTML = delBox(r); el.querySelector('[data-del] [data-nm=close]').focus(); return;
+      }
+      if (k === 'del-yes') {
+        r = await req('POST', '/sa/map/' + x.person_id + '/delete', { name: x.name });
+        if (r && r.ok) return draw(page, st);
+        b.disabled = false; box.querySelector('.ra-err').textContent = err(r); return;
+      }
+      if (k === 'near-effect' || k === 'near-save') {
+        el = b.closest('[data-j]');
+        var j = el.getAttribute('data-j'), eff = el.querySelector('[data-effect]'), body = j ? { 'function': j, nearby: [].slice.call(el.querySelectorAll('input:checked')).map(function (i) { return i.value; }) } : { original: true };
+        body.save = k === 'near-save';
+        r = await req('POST', '/sa/map/nearby', body);
+        if (r && r.ok && body.save) return draw(page, Object.assign({}, st, { nearOpen: true, offset: 0 }));
+        b.disabled = false;
+        if (!r || !r.ok) { el.querySelector('.ra-err').textContent = err(r); return; }
+        eff.innerHTML = '<div class="ra-res"><b>' + people(r.join) + ' will join the map, ' + people(r.leave) + ' will leave it.</b> Nobody is deleted.</div><div class="ra-btns" style="margin:0"><button class="btn btn-g" data-nm="near-save">Save the list</button></div>';
+        el.onchange = function () { eff.innerHTML = ''; };       // another tick needs a new look at the effect
+        return;
+      }
+      if (k === 'ask') {
+        var goal = d.unclear_ai.people, sent = 0, found = 0, run = box.querySelector('[data-run]'), sb = box.querySelector('[data-nm=stop]');
+        stop = false; b.style.display = 'none'; sb.style.display = ''; r = null;
+        while (!stop && sent < goal && page.isConnected && page.offsetParent) {
+          run.textContent = n(sent) + ' of ' + n(goal) + ' asked, ' + n(found) + ' got a function. Keep this page open.';
+          r = await req('POST', '/sa/map/unclear/ask', { yes: true });
+          if (!r || !r.ok || !r.asked) break;
+          sent += r.asked; found += r.tagged;
+        }
+        if (!page.isConnected || !page.offsetParent) return;
+        await draw(page, Object.assign({}, st, { askOpen: true }));
+        if (!r || !r.ok) page.querySelector('[data-top]').textContent = err(r) + ' ' + n(sent) + ' people were asked before this.';
+        return;
+      }
       if (k === 'keep' || k === 'ai') {
         var a = x.tag.ai_says, keyOf = function (o, v) { return Object.keys(o).filter(function (i) { return o[i] === v; })[0]; };
         r = await save(box, el, k === 'keep' ? { 'function': x.tag['function'], products: x.tag.products }

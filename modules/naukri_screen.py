@@ -329,7 +329,7 @@ def past_decisions(conn, mid, n=10):
     try:
         rows = conn.execute(
             "SELECT card_text, my_verdict, ai_verdict, reason, downloaded FROM screen_feedback "
-            "WHERE company_id=? AND mandate_id=? AND my_verdict IN ('open','skip') "
+            "WHERE company_id=? AND mandate_id=? AND my_verdict IN ('open','skip') AND card_text<>'' "
             "ORDER BY (CASE WHEN ai_verdict != my_verdict THEN 0 ELSE 1 END), id DESC LIMIT ?",
             (effective_company_id(), mid, n)).fetchall()
     except Exception:
