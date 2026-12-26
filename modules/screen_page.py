@@ -325,6 +325,11 @@ def run_job(job, mandate_id, page_text):
             if lost:
                 with _jobs_lock:
                     job['warnings'].append('The results are complete, but %d profiles could not be saved to the history.' % lost)
+            try:                             # how many cards were pasted, for the Screening check
+                from modules.sa_check import note_page
+                note_page(conn, mandate_id, runs, out.get('expected'), len(cards), len(cards) - lost)
+            except Exception as e:
+                print('[screen-page] card count not kept: %s' % e)
             try:
                 _update(job, history=page_summary(conn, mandate_id, runs, sid))
             except Exception as e:

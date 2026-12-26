@@ -234,6 +234,8 @@ def after_insert(conn, cid):
         seen.add(_root(m))
         conn.execute('INSERT OR IGNORE INTO candidate_same_checks (company_id, candidate_id, other_id, reason, created_at) '
                      'VALUES (?,?,?,?,?)', (co, cid, m['id'], why, ts()))
+    from modules.sa_links import note_cv
+    note_cv(conn, cid)                                   # which Naukri card did this CV come from? (compared later)
     return root or None
 
 
@@ -424,6 +426,8 @@ def absorb(conn, co, fields, mid, central_mid, source, note, mode='latest', keep
         # empty key sets: the check "already on this job" was made above, by person
         how, cid = place_in_job(conn, src, mid, note, central_mid, set(), set())
     update_person(conn, co, cid, fields, source, mode, keep)
+    from modules.sa_links import note_cv
+    note_cv(conn, cid, source)
     row = conn.execute('SELECT mandate_id FROM candidates WHERE id=?', (cid,)).fetchone()
     also = [r for r in records(conn, co, cid) if r['id'] != cid and int(r['mandate_id'] or 0) != central_mid]
     return {'id': int(cid), 'mandate_id': int(row['mandate_id'] or 0), 'how': how, 'also': also}
@@ -499,6 +503,8 @@ def on_delete(conn, co, cid):
     core = _core()
     conn.execute('DELETE FROM candidate_same_checks WHERE candidate_id=? OR other_id=?', (cid, cid))
     rest = [r for r in records(conn, co, cid) if r['id'] != cid]
+    from modules import sa_links
+    sa_links.on_delete(conn, cid, rest[0]['id'] if rest else 0)
     if rest:
         conn.execute('UPDATE candidate_old_cvs SET candidate_id=? WHERE candidate_id=?', (rest[0]['id'], cid))
         if any(int(r['copied_from'] or 0) == cid for r in rest):
