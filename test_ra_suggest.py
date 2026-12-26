@@ -96,6 +96,27 @@ def test_the_general_buttons_answer_a_mark_too(srv):
     assert answer(srv, a, 'add').status_code == 409                         # answered already
 
 
+def test_recruiter_uses_matching_for_central_database_people(srv):
+    a, b, other = one(srv), one(srv, 'Vikram Rao'), one(srv, 'Meena Pillai', mid=J2, stage='Called')
+    r = cl(srv, RIYA)
+    assert ok(r.post(M + 'add', json={'candidate_ids': [a], 'scores': {}}))['added'] == 1
+    ok(r.post(M + 'feedback', json={'candidate_id': b, 'reason': 'only Mumbai'}))
+    ok(r.post(M + 'feedback', json={'candidate_id': b, 'verdict': 'clear'}))
+    # still closed: a person on somebody else's job, a job that is not theirs, the pool itself, other writes
+    assert r.post(M + 'add', json={'candidate_ids': [other]}).status_code == 404
+    assert r.post(M + 'add', json={'candidate_ids': [b, other]}).status_code == 404
+    assert r.post(M + 'feedback', json={'candidate_id': other}).status_code == 404
+    for mid in (J2, POOL, JO):
+        for path, body in (('add', {'candidate_ids': [b]}), ('feedback', {'candidate_id': b})):
+            assert r.post('/api/match/mandate/%d/%s' % (mid, path), json=body).status_code in (403, 404)
+    assert r.put('/api/candidates/%d' % b, json={'name': 'X'}).status_code in (403, 404)
+    for uid in (FREE, OADMIN):
+        assert cl(srv, uid).post(M + 'add', json={'candidate_ids': [b]}).status_code in (403, 404)
+    c = srv.get_db()
+    assert [x[0] for x in c.execute('SELECT mandate_id FROM candidates WHERE id IN (?,?,?) ORDER BY id', (a, b, other))] == [J1, POOL, J2]
+    c.close()
+
+
 def test_who_cannot_be_suggested(srv):
     there = one(srv, 'Asha Verma', mid=J1, stage='Called')
     copy = one(srv, 'Asha Verma', copied_from=there)
