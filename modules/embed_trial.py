@@ -16,30 +16,20 @@ JD without the client's name. The vectors go to their own table (embed_trial_vec
 The vectors, scores and settings that Matching uses are only read here.
 """
 
-import hashlib
 import json
-import re
 
 from flask import Blueprint, Response, jsonify, redirect, request
 
 from modules import register_migration
+from modules.embed_google import MODEL, TEXT_MAX, USD_PER_M, call, clean_text, is_on, job_text, text_hash
 from modules.shared import _core, current_user, effective_company_id, get_db, login_required, real_user_id
 
 bp = Blueprint('embed_trial', __name__)
 
-MODEL = 'gemini-embedding-2'
-URL = 'https://generativelanguage.googleapis.com/v1beta/models/%s:embedContent' % MODEL
-DIM = 768
-USD_PER_M = 0.20                      # text input; https://ai.google.dev/gemini-api/docs/pricing
 PER_JOB = 25
 GOOD_MAX, BAD_MAX, STEP = 10, 8, 4
-TEXT_MAX, JD_MAX = 6000, 20000        # profiles: the length the old AI reads
 GOOD = {'interested', 'updated cv awaited', 'shared with client', 'interview inprocess', 'offered', 'placed', 'joined'}
 BAD = {'not suitable'}                # client rejections and "not interested" do not say the profile was wrong
-
-_URL_RX = re.compile(r'(?:https?://|www\.)\S+|\b(?:linkedin|github)\.com/\S*', re.I)
-_BIRTH = re.compile(r'\b(?:date of birth|birth ?date|d\.?\s?o\.?\s?b\.?)\b\W{0,5}[\w/.,-]+(?:\s+[\w,]+){0,2}', re.I)
-_PARENT = re.compile(r"\b(?:father|mother|husband|spouse|wife)(?:['’]?s)?\s+name\b\W{0,5}(?:(?:mr|mrs|ms|shri|smt|late)\.?\s+)*\w+(?:\s+\w+)?", re.I)
 
 
 @register_migration
@@ -64,23 +54,6 @@ def _err(msg, code=400):
 
 
 # ── text that leaves the ATS ──────────────────────────────────────────────
-def _without(text, words):
-    for w in words:
-        text = re.sub(r'(?<!\w)' + re.escape(w) + r'(?!\w)', ' ', text, flags=re.I)
-    return text
-
-
-def clean_text(text, name=''):
-    """A profile without name, phones, e-mails, links, birth date and parents' names."""
-    from modules.naukri_screen import redact
-    text = str(text or '')
-    if name and text.startswith(name.strip()):
-        text = text[len(name.strip()):]
-    text = _PARENT.sub(' ', _BIRTH.sub(' ', _URL_RX.sub(' ', text)))
-    text = _without(redact(text), [w for w in re.findall(r"[^\W\d_]+", name or '') if len(w) > 2])
-    return re.sub(r'[ \t]+', ' ', text).strip()
-
-
 def _person_text(conn, cid, co):
     c = conn.execute('SELECT * FROM candidates WHERE id=? AND owner_id=?', (cid, co)).fetchone()
     if not c:
@@ -91,36 +64,7 @@ def _person_text(conn, cid, co):
 
 def _job_text(conn, mid, co):
     m = conn.execute('SELECT * FROM mandates WHERE id=? AND owner_id=?', (mid, co)).fetchone()
-    if not m:
-        return ''
-    text = clean_text(_core().mandate_jd_text(m, for_embedding=True))[:JD_MAX]
-    return _without(text, [m['client'].strip()] if len((m['client'] or '').strip()) > 2 else [])
-
-
-def _google(text, kind, key):
-    """(vector, tokens). RuntimeError carries a message for the page."""
-    import requests as rq
-    # this model takes the task inside the text, not as a parameter
-    body = ('task: search result | query: ' if kind == 'job' else 'title: none | text: ') + text
-    try:
-        r = rq.post(URL, headers={'x-goog-api-key': key, 'Content-Type': 'application/json'}, timeout=40,
-                    json={'content': {'parts': [{'text': body}]}, 'embedContentConfig': {'outputDimensionality': DIM}})
-    except Exception as e:
-        raise RuntimeError('Google could not be reached (%s). Press Continue to try again.' % type(e).__name__)
-    try:
-        d = r.json()
-    except Exception:
-        d = {}
-    if r.status_code != 200:
-        why = str(((d.get('error') or {}) if isinstance(d, dict) else {}).get('message') or '')[:200].replace(key, '[key]')
-        head = {429: 'Google says the limit or the balance of this key is used up.',
-                401: 'Google did not accept the Gemini key.', 403: 'Google did not accept the Gemini key.'}.get(
-                    r.status_code, 'Google answered with error %d.' % r.status_code)
-        raise RuntimeError((head + ' ' + why).strip())
-    vec = (d.get('embedding') or {}).get('values') or []
-    if len(vec) != DIM:
-        raise RuntimeError('Google sent an answer of an unexpected size (%d numbers).' % len(vec))
-    return vec, int((d.get('usageMetadata') or {}).get('promptTokenCount') or 0) or len(body) // 4
+    return job_text(_core(), m) if m else ''
 
 
 # ── who takes part ────────────────────────────────────────────────────────
@@ -309,6 +253,8 @@ def start():
     if not isinstance(want, list) or len(want) != 2 or not all(type(x) is int for x in want) or want[0] == want[1]:
         return _err('Choose two different jobs.')
     co = effective_company_id()
+    if is_on(co):
+        return _err('This workspace already uses Google AI.')
     conn = get_db()
     try:
         by = {j['id']: j for j in _jobs(conn, co)}
@@ -353,12 +299,12 @@ def step():
                 t['skipped'].append(name)
                 _save(conn, t)
                 continue
-            h = hashlib.sha256(('%s|%d|%s' % (MODEL, DIM, text)).encode()).hexdigest()[:32]
+            h = text_hash(text)
             used = 0
             if not conn.execute('SELECT 1 FROM embed_trial_vecs WHERE company_id=? AND kind=? AND ref_id=? AND text_hash=?',
                                 (co, kind, ref, h)).fetchone():          # already read in an earlier trial: no second bill
                 try:
-                    vec, used = _google(text, kind, key)
+                    vec, used = call(text, kind == 'job', key)
                 except RuntimeError as e:
                     return _err(str(e), 502)
                 conn.execute('INSERT OR IGNORE INTO embed_trial_vecs (company_id,kind,ref_id,text_hash,vec,tokens,created_at) VALUES (?,?,?,?,?,?,?)',
@@ -461,4 +407,6 @@ def page():
         return redirect('/login')
     if _guard():
         return Response('Only the main admin can open this page.', status=403)
+    if is_on(effective_company_id()):
+        return redirect('/admin/google-ai')         # the old scores are not in use any more: nothing to compare
     return Response(_PAGE, mimetype='text/html')
