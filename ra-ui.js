@@ -74,11 +74,14 @@
       + '<div class="ra-btns"><button class="btn btn-g" type="submit">Save draft</button><button class="btn btn-o" type="button" data-ra="cancel">Cancel</button><span class="ra-err" role="alert"></span></div></form>';
   }
 
+  function css() {
+    if (document.getElementById('ra-css')) return;
+    var st = document.createElement('style'); st.id = 'ra-css'; st.textContent = CSS; document.head.appendChild(st);
+  }
+
   async function mount(mid, host) {
     if (!admin()) return;
-    if (!document.getElementById('ra-css')) {
-      var st = document.createElement('style'); st.id = 'ra-css'; st.textContent = CSS; document.head.appendChild(st);
-    }
+    css();
     var old = document.getElementById('ra-card-' + mid); if (old) old.remove();
     var box = document.createElement('div'); box.className = 'ra-card'; box.id = 'ra-card-' + mid;
     box.innerHTML = '<div class="ra-h">Search history</div><div class="ra-sub">Loading&hellip;</div>';
@@ -147,5 +150,5 @@
     });
   }
 
-  window.RASearch = { mount: mount };
+  window.RASearch = { mount: mount, css: css, esc: h, admin: admin, when: when };      // helpers: ra-rules-ui.js
 })();

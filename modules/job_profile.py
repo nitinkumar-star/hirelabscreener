@@ -937,14 +937,17 @@ def _explain_chat():
                'changed': changed, 'explanation': ex, 'rule_added': '', 'rules': None}
         if 'base_score' in d or 'base_available' in d:
             out['final'] = blend(base_from_request(d), ex['fit'], ex['confidence'], ex['core_missing'])
-        rule = _s(raw.get('rule'), 240)
+        rule = _s(raw.get('rule'), 2000)
         if rule and out['agree'] and not _is_freelancer():
             try:
-                from modules.naukri_screen import _get_state, _save_state, clean_rules
+                from modules.naukri_screen import _get_state, _save_state, clean_rules, rules_problem
                 rules, chat, _a, _b = _get_state(conn, mid)
-                new = clean_rules(rules + [rule])
+                problem = rules_problem(rules + [rule])
+                if problem:                     # say it, never drop the rule silently
+                    out['reply'] += ' ' + problem
+                new = rules if problem else clean_rules(rules + [rule])
                 if len(new) > len(rules):
-                    _save_state(conn, mid, new, chat)
+                    _save_state(conn, mid, new, chat, 'candidate chat')
                     out['rule_added'] = rule
                 out['rules'] = new
             except Exception as e:

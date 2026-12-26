@@ -96,7 +96,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.7.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.8.0"}
 
 
 class ATSHTTPError(Exception):
@@ -711,6 +711,18 @@ def tool_ra_search_history(mandate_id: int = 0, family: str = "", status: str = 
     return _ra("GET", "/api/ra/strings", params={k: v for k, v in p.items() if v})
 
 
+def tool_ra_active_rules(mandate_id: int):
+    out = _ra("GET", f"/api/ra/mandate/{int(mandate_id)}/rules")
+    for k in ("families", "max_chars", "jobs"):
+        out.pop(k, None)
+    return out
+
+
+def tool_ra_suggest_rule(text: str, reason: str, level: str = "", mandate_id: int = 0, replaces_id: int = 0):
+    return _ra("POST", "/api/ra/rules/suggest", payload={
+        "text": text, "reason": reason, "level": level, "mandate_id": mandate_id, "replaces": replaces_id})
+
+
 def tool_ra_string_results(string_id: int):
     return _ra("GET", f"/api/ra/strings/{int(string_id)}")
 
@@ -1131,6 +1143,30 @@ TOOLS = [
         "handler": tool_ra_string_results,
         "inputSchema": {"type": "object", "properties": {
             "string_id": {"type": "integer", "description": "The id (not the number) from ra_search_history."}}, "required": ["string_id"]},
+    },
+    {
+        "name": "ra_active_rules",
+        "description": ("Research Agent: the screening rules of a mandate on three levels: position (this job), family and all positions. "
+                        "Each has id, text and status: the screening AI reads only 'active' ones. Also returns waiting suggestions, how many "
+                        "are active against the limit, and conflicts. Read this BEFORE suggesting a rule. Company admins only. "
+                        "Source: GET /api/ra/mandate/<id>/rules."),
+        "handler": tool_ra_active_rules,
+        "inputSchema": {"type": "object", "properties": {"mandate_id": {"type": "integer"}}, "required": ["mandate_id"]},
+    },
+    {
+        "name": "ra_suggest_rule",
+        "description": ("Research Agent: SUGGEST a new screening rule, or a new wording for an existing one (replaces_id). It is not used until "
+                        "a company admin approves it on the ATS screen; you cannot approve it, so tell the user it waits in Job Breakdown, "
+                        "Screening rules. One idea per rule, at most 240 characters, checkable from a Naukri card. "
+                        "Company admins only. Source: POST /api/ra/rules/suggest."),
+        "handler": tool_ra_suggest_rule, "write": True,
+        "annotations": {"title": "Suggest a screening rule", "readOnlyHint": False, "destructiveHint": False},
+        "inputSchema": {"type": "object", "properties": {
+            "text": {"type": "string", "description": "The full new wording."},
+            "reason": {"type": "string", "description": "Why, with the evidence."},
+            "level": {"type": "string", "enum": ["position", "family", "all"], "description": "Needed for a new rule."},
+            "mandate_id": {"type": "integer", "description": "Needed for a new position or family rule. The job's family is used."},
+            "replaces_id": {"type": "integer", "description": "Id of the rule to reword."}}, "required": ["text", "reason"]},
     },
     {
         "name": "ra_create_string",

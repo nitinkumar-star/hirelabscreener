@@ -144,7 +144,7 @@ def _admin(fn):
     @login_required
     def inner(*a, **k):
         if not is_company_admin():
-            return jsonify({'ok': False, 'error': 'Only a company admin can use the search history.'}), 403
+            return jsonify({'ok': False, 'error': 'Only a company admin can use the Research Agent.'}), 403
         conn = get_db()
         try:
             return jsonify({'ok': True, **fn(conn, effective_company_id(), *a, **k)})

@@ -30,6 +30,7 @@ _MODULE_NAMES = [
     'mcp_catalog',     # read-only API catalogue for the Claude connector (mcp_server.py)
     'screen_runs',     # Naukri Screener analyses kept for export / checking with Claude
     'ra_search',       # Research Agent: search history (numbered Naukri strings, results, new / repeat people)
+    'ra_rules',        # Research Agent: rule book (all positions, family, position) the screening AI reads
     'mail_guard',      # per-job switch: automated e-mails OFF for that job's candidates
     'user_templates',  # per-recruiter email / WhatsApp templates
     'call_intel',      # saved call analyses (report + recording)

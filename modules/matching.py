@@ -644,7 +644,10 @@ def _ai_system(conn, core, m, with_past=True):
             past += ('\nPROFILES THE RECRUITER MARKED "NOT A FIT" FOR THIS JOB IN THE ATS (learn the pattern):\n'
                      + '\n'.join('- %s%s' % (r['profile_line'] or 'profile', (' — because: ' + r['reason']) if r['reason'] else '')
                                  for r in fb) + '\n')
-    system = ns.SCREEN_PROMPT_V2.format(budget=ns.budget_line(m), rules=ns._rules_text(rules), job=ns.job_brief(core, m),
+    from modules.ra_rules import for_ai
+    ai_rules = for_ai(conn, m['id'], rules)
+    rules = ai_rules['rules']
+    system = ns.SCREEN_PROMPT_V2.format(budget=ns.budget_line(m), rules=ai_rules['text'], job=ns.job_brief(core, m),
                                         breakdown=breakdown, past=past)
     return system, _ai_limits(m, prof, spec), prof, rules, spec
 
