@@ -76,6 +76,7 @@ _MODULE_NAMES = [
     'mail_sync',       # Gmail: guided connect, auto-sync of every mailbox, status + plain errors
     'mail_power',      # Email Box: delete reaches Gmail Trash, Gmail-style search, DeepSeek compose
     'mail_diag',       # Email Box: read-only sync diagnosis (ATS vs Gmail), Wave 1 step one
+    'mail_cleanup',    # Clean up the old Gmail copy: shows the numbers first, deletes only on an admin's press
     'mail_mirror',     # Email Box: whole-mailbox Gmail -> ATS state (read, stars, archived, deleted, threads)
     'intro_tour',      # first sign-in: a guided walk through every tab
     'ai_meter',        # AI cost meter in ₹: per agency and per recruiter

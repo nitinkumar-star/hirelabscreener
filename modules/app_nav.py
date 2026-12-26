@@ -26,7 +26,7 @@ from flask import Blueprint, Response, request
 
 bp = Blueprint('app_nav', __name__)
 
-NAV_PAGES = re.compile(r'^/(jobmail|talent-map|talent-pool|newsletter|hotlist|my-calls|call-desk|wa-inbox|reengage|backup|schedule|orgmap|admin/storage|finance|team-activity|learning|team-chat)/?$')
+NAV_PAGES = re.compile(r'^/(jobmail|talent-map|talent-pool|newsletter|hotlist|my-calls|call-desk|wa-inbox|reengage|backup|schedule|orgmap|admin/storage|admin/email-cleanup|finance|team-activity|learning|team-chat)/?$')
 _TAG = b'<script src="/app-nav.js" defer></script>'
 _DOCK = b'<script src="/chat-dock.js" defer></script>'   # Team Chat windows (modules/team_chat.py)
 
@@ -244,7 +244,6 @@ _JS = r"""(function(){
     if (document.getElementById('hln-sb-jobs')) get('/api/mandates').then(function(r){ var l = Array.isArray(r) ? r : (r && (r.mandates || r.items)) || [];
       badge('sb-jobs', l.filter(function(m){ return (m.status || 'active') === 'active'; }).length); });
     get('/api/tasks?stale_limit=0').then(function(r){ if (r && r.counts) badge('sb-tasks', (r.counts.overdue || 0) + (r.counts.today || 0)); });
-    get('/api/emailbox/counts').then(function(r){ if (r && r.ok) badge('sb-email', r.unread); });
   }
   function start(){
     document.head.appendChild(el('style', {}, css));

@@ -667,19 +667,20 @@ ARTICLES = [
         'keywords': ['newsletter', 'market pulse', 'monthly mail'],
     },
     {
-        'key': 'email-box', 'title': 'Email Box', 'section': 'engage', 'roles': STAFF,
-        'where': 'Menu → Email Box',
-        'summary': 'Your Gmail inside HireLab: inbox and sent mail, with candidate replies linked to their profile, '
-                   'Gmail-style search, and campaigns (admins).',
+        'key': 'email-box', 'title': 'Email', 'section': 'engage', 'roles': STAFF,
+        'where': 'Menu → Email',
+        'summary': 'Write and send e-mail from your own Gmail, finish drafts, and (admins) run campaigns and the '
+                   'Email Agent. Your inbox stays in Gmail; mail with a candidate or client shows on their profile.',
         'when': 'For candidate and client e-mail without leaving HireLab.',
         'steps': [
             'Connect Gmail once (company mailbox in Settings; your own in My Account → My Email) with an App Password.',
-            'Mail syncs every few minutes. Search with words or Gmail operators like from:, subject:, has:attachment, after:.',
-            'Deleting here also moves the mail to Gmail\'s Trash; Restore brings it back.',
+            'Press + New email to write. An unfinished mail is kept under Drafts.',
+            'Replies are checked every few minutes and appear on the candidate or client profile.',
+            'Attachments are not copied into HireLab: the profile shows the file name, open the file in Gmail.',
         ],
         'tips': ['If the App Password stops working, the status explains what to do.'],
         'related': ['settings', 'ai-agent'],
-        'keywords': ['email', 'gmail', 'inbox', 'app password', 'mail sync'],
+        'keywords': ['email', 'gmail', 'inbox', 'email box', 'draft', 'app password', 'mail sync'],
     },
 
     # ── Insight & market ────────────────────────────────────────────────────
