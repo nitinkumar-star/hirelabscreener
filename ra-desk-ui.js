@@ -1,6 +1,6 @@
 /*
  * RA tab of a job and the RA Desk page (Research Agent, Wave 3A). Company admins only.
- * Server: modules/ra_desk.py, ra_notes.py, ra_coverage.py, ra_report.py. Look and helpers: ra-ui.js.
+ * Server: modules/ra_desk.py, ra_notes.py, ra_coverage.py, ra_report.py, ra_pack.py. Look and helpers: ra-ui.js.
  *   RADesk.mountJob(el, mandate)   the RA tab
  *   RADesk.open()                  sidebar, RA Desk (#ra)
  */
@@ -199,6 +199,42 @@
     }; });
   }
 
+  // ── report card and Research Pack ─────────────────────────────────────────
+  function lines(title, list) { return list && list.length ? '<div class="ra-sec">' + h(title) + '</div><ul class="rd-list" style="margin:0">' + list.map(function (x) { return '<li>' + h(x) + '</li>'; }).join('') + '</ul>' : ''; }
+  function drawCard(box, mid) {
+    var top = '<div class="ra-top"><div><div class="ra-h">RA report card</div><div class="ra-sub">How the Research Agent did on this job.</div></div>';
+    box.innerHTML = top + '<button class="btn btn-o" data-r="go">Show</button></div>';
+    box.querySelector('[data-r]').onclick = async function () {
+      this.disabled = true;
+      var d = await req('GET', '/ra/mandate/' + mid + '/report-card');
+      if (!d || !d.ok) return failed(box, 'RA report card', d);
+      var tag = function (n, t) { return '<span class="ra-tag">' + n + ' ' + t + '</span>'; };
+      box.innerHTML = top + '</div><div class="ra-line" style="margin-top:10px">' + tag(d.new_companies.length, 'new companies') + tag(d.strings_run, 'strings run')
+        + (d.strings_run ? tag(d.open_per_string, 'Open per string') + tag(d.new_per_string, 'new people per string') : '') + tag(d.shortlisted, 'shortlisted') + tag(d.selected, 'selected') + '</div>'
+        + lines('New companies you confirmed', d.new_companies.length ? [d.new_companies.join(', ')] : [])
+        + (d.strings.length ? lines('Strings', d.strings.map(function (s) { return s.number + ': ' + s.people + ' people, ' + s.open + ' Open, ' + s.new + ' new, ' + s.shortlisted + ' shortlisted, ' + s.selected + ' selected'; }))
+          : '<div class="ra-sub" style="margin-top:8px">No recorded search was run for this job yet.</div>')
+        + lines('Your corrections', d.corrections.map(function (c) { return c.count + ' ' + c.what; })) + '<div class="ra-sub" style="margin-top:8px">' + h(d.note) + '</div>';
+    };
+  }
+  var PACK = [['companies', 'Companies where these people work'], ['titles', 'Titles they have'], ['outcomes', 'What became of people from these companies'], ['not_on_list', 'Seen on Naukri, not on the job\'s company list'],
+    ['best_strings', 'Best strings'], ['weakest_strings', 'Weakest strings']];
+  function drawPack(box, mid) {
+    var top = '<div class="ra-top"><div><div class="ra-h">Research Pack</div><div class="ra-sub">What RA reads before it researches this job. Made from the ATS without AI, and without names of people.</div></div>';
+    box.innerHTML = top + '<button class="btn btn-o" data-r="go">Show what RA reads</button></div>';
+    box.querySelector('[data-r]').onclick = async function () {
+      this.disabled = true; this.textContent = 'Counting\u2026';
+      var d = await req('GET', '/ra/mandate/' + mid + '/pack');
+      if (!d || !d.ok) return failed(box, 'Research Pack', d);
+      var cut = Object.keys(d.left_out).length;
+      box.innerHTML = top + '</div><div class="ra-line" style="margin-top:10px"><span class="ra-tag">' + h(d.job.kind_of_work) + '</span>' + (d.job.products.length ? '<span class="ra-tag">' + h(d.job.products.join(', ')) + '</span>' : '')
+        + '<span class="ra-tag">' + d.people.in_ats + ' in ATS</span><span class="ra-tag">' + d.people.seen_on_naukri + ' seen on Naukri</span><span class="ra-tag">' + d.job.jobs_counted + (d.job.jobs_counted === 1 ? ' job' : ' jobs') + '</span></div>'
+        + lines('What is missing', d.missing) + PACK.map(function (p) { return lines(p[1], d[p[0]]); }).join('')
+        + Object.keys(d.untried).map(function (k) { return lines('Not tried yet: ' + k, [d.untried[k].join(', ')]); }).join('')
+        + (cut ? '<div class="ra-sub" style="margin-top:8px">The longest lists are cut to keep the pack short.</div>' : '');
+    };
+  }
+
   // ── RA tab ────────────────────────────────────────────────────────────────
   async function drawTop(box, mid, editing) {
     var d = await req('GET', '/ra/mandate/' + mid + '/overview');
@@ -225,6 +261,8 @@
     RASearch.mount(m.id, w);
     if (window.RARules) RARules.mount(m.id, w);
     w.appendChild(cov); drawCoverage(card(cov, 'Coverage'), { mandate_id: m.id });
+    drawPack(card(w, 'Research Pack'), m.id);
+    drawCard(card(w, 'RA report card'), m.id);
     drawReport(card(w, 'Client report'), m.id);
   }
 

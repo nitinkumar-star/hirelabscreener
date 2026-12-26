@@ -120,31 +120,43 @@ def _cities(people):
     return [c.title() if c != 'ncr' else 'NCR' for c, _x in sorted(n.items(), key=lambda x: (-x[1], x[0]))]
 
 
-def _pipeline(conn, co, m, a, b):
-    """People of this job who reached a stage in the period, counted from the day they came to this job."""
+def reached(conn, co, mid):
+    """[(person, stages, moved)] for the people on this job now. stages: [(stage, day or '')] reached
+    on THIS job, the present one included. moved: came from another job and still has its old stage."""
     hist = {}
     for h in conn.execute('SELECT h.candidate_id, h.to_stage, h.note, h.created_at FROM stage_history h JOIN candidates c ON c.id=h.candidate_id '
-                          'WHERE c.mandate_id=? AND c.owner_id=? ORDER BY h.id', (m['id'], co)):
+                          'WHERE c.mandate_id=? AND c.owner_id=? ORDER BY h.id', (mid, co)):
         if (h['note'] or '').startswith('Moved from "'):
-            hist[h['candidate_id']] = ['moved']
+            hist[h['candidate_id']] = [True]
         else:
-            hist.setdefault(h['candidate_id'], ['']).append(((h['to_stage'] or '').strip().lower(), (h['created_at'] or '')[:10]))
+            hist.setdefault(h['candidate_id'], [False]).append(((h['to_stage'] or '').strip().lower(), (h['created_at'] or '')[:10]))
+    out = []
+    for c in conn.execute('SELECT id, name, company, stage FROM candidates WHERE mandate_id=? AND owner_id=?', (mid, co)).fetchall():
+        rows, now = hist.get(c['id'], [False]), (c['stage'] or '').strip().lower()
+        stages = [x for x in rows[1:] if x[0]]
+        there = any(s == now for s, _d in stages)
+        if not there and not rows[0]:
+            stages.append((now, ''))
+        out.append((c, stages, now if rows[0] and not there else ''))
+    return out
+
+
+def _pipeline(conn, co, m, a, b):
+    """People of this job who reached a stage in the period, counted from the day they came to this job."""
     out = {'shortlisted': 0, 'submitted': 0, 'undated': 0, 'moved_in': 0}
     first = []
-    for c in conn.execute('SELECT id, stage FROM candidates WHERE mandate_id=? AND owner_id=?', (m['id'], co)).fetchall():
-        rows, now = hist.get(c['id'], ['']), (c['stage'] or '').strip().lower()
+    for _c, reached_, old in reached(conn, co, m['id']):
         undated = moved = False
         for key, stages in (('shortlisted', SHORTLISTED), ('submitted', SUBMITTED)):
-            days = [d for s, d in rows[1:] if s in stages and d]
+            days = [d for s, d in reached_ if s in stages and d]
             if days:
                 first.append(min(days))
                 out[key] += a <= min(days) <= b
-            elif now in stages:
-                if rows[0] == 'moved':
-                    moved = True                           # the stage comes from the other job
-                else:
-                    undated = True
-                    out[key] += 1
+            elif any(s in stages for s, _d in reached_):
+                undated = True
+                out[key] += 1
+            elif old in stages:
+                moved = True                               # the stage comes from the other job
         out['undated'] += undated
         out['moved_in'] += moved
     out['moved_out'] = conn.execute("SELECT COUNT(DISTINCT h.candidate_id) FROM stage_history h JOIN candidates c ON c.id=h.candidate_id "
