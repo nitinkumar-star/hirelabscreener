@@ -624,7 +624,9 @@ def screen_cards(conn, core, m, profiles):
             limits[k] = _num(m[k])
     if not limits.get('locations') and 'location' in m.keys() and str(m['location'] or '').strip():
         limits['locations'] = [x.strip() for x in re.split(r'[,;/]', str(m['location'])) if x.strip()]
-    facts = {c['key']: cf.card_facts(c['text'], limits, prof.get('companies')) for c in clean}
+    from modules.match_text import resolve_companies
+    companies = resolve_companies(prof.get('companies'), m['client'] if 'client' in m.keys() else '')
+    facts = {c['key']: cf.card_facts(c['text'], limits, companies) for c in clean}
     system = SCREEN_PROMPT_V2.format(budget=budget_line(m), rules=_rules_text(rules), job=job_brief(core, m),
                                      breakdown=breakdown, past=past_decisions(conn, m['id']))
     relaxed_ok = cf.rules_mention_budget(rules)

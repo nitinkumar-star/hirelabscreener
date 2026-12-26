@@ -19,6 +19,8 @@ test_screen_v2.py.
 
 import re
 
+from modules import match_text as mt
+
 # ── what a card looks like ────────────────────────────────────────────────
 # Naukri cards show experience as "5y 2m", "5 Yrs 2 Mos", "5.2 Years", and pay
 # as "₹ 6.5 Lacs", "6.5 LPA", "12 Lakh". The patterns below accept all of them.
@@ -29,7 +31,9 @@ _CTC = re.compile(r'(?:₹|rs\.?|inr)?\s*(\d{1,3}(?:\.\d{1,2})?)\s*(?:-\s*\d{1,3
 _NOTICE_DAYS = re.compile(r'notice[^\n\d]{0,30}?(\d{1,3})\s*(?:days?|d)\b|(\d{1,3})\s*days?\s*(?:or less\s*)?notice', re.I)
 _NOTICE_MONTHS = re.compile(r'notice[^\n\d]{0,30}?(\d)\s*months?', re.I)
 _IMMEDIATE = re.compile(r'\b(immediate(?:ly)?\s*(?:joiner|available|join)?|serving notice|currently serving)\b', re.I)
-_CURRENT = re.compile(r'^\s*(?:current(?:ly)?|curr\.?|present)\b', re.I)
+_CURRENT = re.compile(r'^\s*(?:current(?:ly)?|curr\.?|present)\b(?!\s*(?:ctc|salary|location|city|serving|notice|package))', re.I)
+_LABEL_ONLY = re.compile(r'^\s*(?:current(?:ly)?|curr\.?|present)\s*(?:company|designation|role|employer)?\s*[:\-]?\s*$', re.I)
+_LABEL = re.compile(r'^\s*(?:previous|prev\.?|past|education|pref(?:erred)?\.?|key skills?|skills|may also know)\b', re.I)
 _PREVIOUS = re.compile(r'^\s*(?:previous|prev\.?|past)\b', re.I)
 
 
@@ -78,9 +82,15 @@ def parse_notice(text):
 
 
 def current_line(text):
-    """The card's 'current role' line, or '' when it cannot be told apart."""
+    """The card's 'current role' line, or '' when it cannot be told apart.
+    Real Naukri cards put the label "Current" on its own line and the job on
+    the next one; that comes back as "Current: <job>"."""
     lines = [l.strip() for l in str(text or '').split('\n') if l.strip()]
-    for l in lines:
+    for i, l in enumerate(lines):
+        if _LABEL_ONLY.match(l):
+            if i + 1 < len(lines) and not _LABEL.match(lines[i + 1]):
+                return 'Current: ' + lines[i + 1]
+            continue
         if _CURRENT.match(l):
             return l
     for l in lines[1:6]:
@@ -92,25 +102,10 @@ def current_line(text):
 
 
 # ── company / title matching ──────────────────────────────────────────────
-_CORP_TAIL = {'pvt', 'private', 'ltd', 'limited', 'llp', 'inc', 'co', 'corp', 'corporation', 'company', 'india', 'the'}
-
-
-def _seq(t):
-    return re.findall(r'[a-z0-9&]+', str(t or '').lower())
-
-
 def phrase_in(text, phrase):
-    """True when the phrase's words appear together, in order, in the text
-    ('Tata Power' matches 'Sr Engineer at Tata Power Co Ltd', not 'Tata Projects')."""
-    want = _seq(phrase)
-    while want and want[-1] in _CORP_TAIL:
-        want.pop()
-    while want and want[0] in _CORP_TAIL:
-        want.pop(0)
-    if not want or not any(len(w) >= 2 for w in want):
-        return False
-    have, n = _seq(text), len(want)
-    return any(have[i:i + n] == want for i in range(len(have) - n + 1))
+    """True when the text names this company ('Tata Power' matches 'Sr Engineer at
+    Tata Power Co Ltd', not 'Tata Projects'). One rule for the whole ATS: match_text."""
+    return mt.same_company(text, phrase)
 
 
 def _names(lst):
@@ -121,7 +116,7 @@ def company_class(text, companies):
     """('target'|'ok'|'avoid'|'avoid_past'|'', matched_name).
     Avoid counts only when it is the CURRENT employer; a past stint at an
     avoided company is reported as 'avoid_past' (a flag, not a reject)."""
-    companies = companies if isinstance(companies, dict) else {}
+    companies = mt.resolve_companies(companies)
     cur = current_line(text)
     scope = cur or str(text or '')
     for c in _names(companies.get('avoid')):
@@ -150,11 +145,13 @@ def location_fit(text, locations):
     locs = _names(locations)
     if not locs:
         return None
-    t = str(text or '')
+    flat = ' %s ' % ' '.join(mt.words(text))
     for l in locs:
         if l.lower() in ('anywhere', 'pan india', 'any', 'all india', 'remote'):
             return True
-        if phrase_in(t, l):
+        if ' '.join(mt.words(l)) in ('anywhere in india', 'india'):
+            return True
+        if any((' %s ' % w) in flat for w in mt.place_spellings(l)):
             return True
     return False
 
@@ -207,9 +204,10 @@ def rules_mention_budget(rules):
     return any(re.search(r'\b(ctc|budget|lpa|lakh|lac|salary|package)\b', str(r), re.I) for r in (rules or []))
 
 
-def combine(ai, facts, limits, budget_relaxed=False):
+def combine(ai, facts, limits, budget_relaxed=False, over_ok=1.1):
     """Final {'verdict','score','reason','flags','parts'} for one card.
-    ai: {'role_fit','domain_fit','core_fit','rule_break','reason','flags'} from DeepSeek."""
+    ai: {'role_fit','domain_fit','core_fit','rule_break','reason','flags'} from DeepSeek.
+    over_ok: how far over budget is still no reject (Matching Candidates uses 1.2)."""
     limits = limits if isinstance(limits, dict) else {}
     flags = [str(x)[:40] for x in (ai.get('flags') or []) if x][:4] if isinstance(ai.get('flags'), list) else []
     reason = re.sub(r'\s+', ' ', str(ai.get('reason') or '')).strip()[:200]
@@ -243,9 +241,9 @@ def combine(ai, facts, limits, budget_relaxed=False):
     if ctc is not None and cmax:
         if ctc <= cmax:
             ctc_pts = 5
-        elif ctc <= cmax * 1.1:
+        elif ctc <= cmax * over_ok:
             ctc_pts = 2
-            flags.append('CTC slightly above budget')
+            flags.append('CTC slightly above budget' if ctc <= cmax * 1.1 else 'over budget (%g LPA)' % ctc)
         else:
             ctc_pts, over = 0, True
     elif ctc is not None:

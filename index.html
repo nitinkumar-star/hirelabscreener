@@ -26192,8 +26192,8 @@ async function _bdhDone(id, box){
 <script id="match-script">
 /* ═══ Vector matching: candidate "Job Matching" tab + mandate "Matching Candidates" tab.
    Job Matching ranks by embedding similarity only. Matching Candidates (Dec 2026):
-   the vector finds the closest people, modules/match_rank.py ranks them on role fit,
-   core skills, experience, CTC and location, and an optional AI check
+   modules/match_rank.py ranks everybody: function first, then core skills, title,
+   company, experience, CTC, location and the AI vector when there is one, and an optional AI check
    (Naukri Screener rubric) is blended in. Served by modules/matching.py. ═══ */
 (function(){
   'use strict';
@@ -26207,13 +26207,15 @@ async function _bdhDone(id, box){
     var p = x.parts, cls = function(v){ return v == null ? '' : v >= 80 ? 'g' : v >= 50 ? 'm' : 'r'; };
     var chip = function(lbl, v, txt, tip){ return '<span class="' + cls(v) + '" title="' + q(tip) + '">' + lbl + ' ' + (v == null ? '?' : txt) + '</span>'; };
     var sk = x.skills;
-    var parts = chip('Role', p.role, p.role, 'How far above your database average this profile is for this JD (50 = average)' + (x.title_fit ? '. Designation fits: ' + x.title_fit : ''))
+    var parts = (p['function'] == null ? '' : chip('Function', p['function'], x.function_match === 'same' ? '✓' : x.function_match === 'nearby' ? '~' : x.function_match === 'other' ? '✗' : 'unclear', 'Kind of work now: ' + (x['function'] || 'not clear from the title or profile')))
+      + chip('AI', p.role, p.role, p.role == null ? 'No AI score for this person yet. Not counted' : 'How far above your database average this profile is for this JD (50 = average)')
+      + (p.title == null ? '' : chip('Title', p.title, p.title >= 95 ? '✓' : p.title >= 50 ? '~' : '✗', x.title_fit ? 'Close to: ' + x.title_fit : 'Not one of the fitting titles'))
       + (sk ? chip('Skills', p.skills, sk.hit + '/' + sk.total, sk.missing.length ? 'Not found: ' + sk.missing.join(', ') : 'All core items found') : '')
       + chip('Exp', p.exp, p.exp >= 100 ? '✓' : p.exp > 0 ? '~' : '✗', p.exp == null ? 'No experience band on the job, or experience not known' : 'Experience against the job band')
       + chip('CTC', p.ctc, p.ctc >= 100 ? '✓' : p.ctc > 0 ? '~' : '✗', p.ctc == null ? 'No budget on the job, or CTC not known' : 'Current CTC against the budget')
-      + chip('Loc', p.location, p.location >= 100 ? '✓' : '✗', p.location == null ? 'No city on the job, or location not known' : 'Current / preferred city against the job');
+      + chip('Loc', p.location, p.location >= 100 ? '✓' : p.location >= 50 ? '~' : '✗', p.location == null ? 'No city on the job, or location not known' : 'Current / preferred city against the job');
     var w2 = Math.max(4, Math.round(sc));
-    return '<div class="mt-score wide"><b>' + Math.round(sc) + '</b><small>' + (x.ai ? 'Match (AI checked)' : 'Match score') + ' · vector ' + Math.round(x.vector_score) + '%</small>'
+    return '<div class="mt-score wide"><b>' + Math.round(sc) + '</b><small>' + (x.ai ? 'Match (AI checked)' : 'Match score') + (x.vector_score == null ? '' : ' · AI ' + Math.round(x.vector_score) + '%') + '</small>'
       + '<div class="mt-track"><i style="width:' + w2 + '%' + (x.out_of_range ? ';background:#C9A27E' : '') + '"></i></div><div class="mt-parts">' + parts + '</div></div>';
   }
   function whereBadge(x){
@@ -26230,7 +26232,7 @@ async function _bdhDone(id, box){
     var st = MS[m.id] = MS[m.id] || {limit: 50, min: 0, show: 'all', sel: {}, out: false, hidden: false};
     el.innerHTML = '<div class="mt-wrap"><div class="loading"><div class="spinner"></div>Finding matching candidates with AI…</div></div>';
     var r = await req('GET', '/match/mandate/' + m.id + '/candidates?limit=' + st.limit + '&min=' + st.min
-      + (st.out ? '&show_out=1' : '') + (st.hidden ? '&show_hidden=1' : ''));
+      + (st.out ? '&show_out=1' : '') + (st.hidden ? '&show_hidden=1' : '') + (st.over ? '&include_over=1' : ''));
     if (S.activeTab !== 'Matching Candidates' || !S.activeMandate || S.activeMandate.id !== m.id) return;
     st.data = r;
     paintMatching(el, m, st);
@@ -26238,8 +26240,8 @@ async function _bdhDone(id, box){
   function paintMatching(el, m, st){
     var r = st.data || {};
     var head = '<div class="mt-head"><div><div class="mt-title">Matching candidates</div>'
-      + '<div class="mt-sub">AI finds the closest profiles to this JD, then ranks them on <b>role fit, core skills, experience, CTC and location</b>. '
-      + 'People outside the job’s experience band or budget, with an excluded term in their current role, or rejected by this client before are hidden (tick “Out of range” to see them). '
+      + '<div class="mt-sub">Everybody in your ATS is checked: people doing <b>the same kind of work now</b> come first, nearby functions after them, each ranked on <b>core skills, title, company, experience, CTC and location</b>. '
+      + 'People in another function, far outside the experience band, more than 20% over budget, at the client, or rejected by this client before are hidden with the reason (tick “Out of range” to see them). '
       + '<b>AI check</b> reads the top profiles the way the Naukri Screener does. People already in this pipeline are not shown; someone in another live job is <b>copied</b> here, Central DB candidates are moved.</div></div>'
       + '<div class="mt-ctl"><select data-mt="min"><option value="0">Any score</option>' + [40, 50, 60, 70].map(function(v){ return '<option value="' + v + '"' + (st.min == v ? ' selected' : '') + '>Score ' + v + '+</option>'; }).join('') + '</select>'
       + '<select data-mt="show"><option value="all">Everyone</option><option value="free"' + (st.show === 'free' ? ' selected' : '') + '>Free (Central DB, closed, rejected)</option><option value="active"' + (st.show === 'active' ? ' selected' : '') + '>In other live jobs</option></select>'
@@ -26256,9 +26258,13 @@ async function _bdhDone(id, box){
     var nSel = list.filter(function(x){ return st.sel[x.id]; }).length;
     var lo = list.length ? list[list.length - 1].score : 0, hi = list.length ? list[0].score : 100;
     var html = '<div class="mt-wrap">' + head;
+    if (r.ai_search && r.ai_search.message) html += '<div class="mt-limits" style="background:#FFF6E5;border-color:#E9CF9A;color:#7A5312">' + esc(r.ai_search.message) + '</div>';
+    if (r.over_budget) html += '<div class="mt-limits" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span><b>' + r.over_budget + (r.over_budget > 1 ? ' people fit' : ' person fits') + ' this job but ' + (r.over_budget > 1 ? 'are' : 'is') + ' more than 20% over budget.</b> '
+      + (st.over ? 'They are in the list now, marked “over budget”.' : 'Include them in this list?') + '</span><button class="btn btn-o" data-mt="over" style="font-size:12px">' + (st.over ? 'Take them out' : 'Include them') + '</button></div>';
     var jl = r.job_limits;
     if (jl) {
       var lb = [];
+      lb.push('Function: ' + (r.job_function ? esc(r.job_function) : '<i>not clear from the job title</i>'));
       lb.push('Experience: ' + (jl.exp_min || jl.exp_max ? (jl.exp_min || 0) + '–' + (jl.exp_max || '∞') + ' yrs' : '<i>not set</i>'));
       lb.push('Budget: ' + (jl.ctc_max ? 'up to ' + jl.ctc_max + ' LPA' : '<i>not set</i>'));
       lb.push('Cities: ' + (jl.locations && jl.locations.length ? esc(jl.locations.join(', ')) : '<i>any</i>'));
@@ -26278,7 +26284,7 @@ async function _bdhDone(id, box){
                     x.experience ? x.experience + ' yrs' : '', x.location, x.ctc_current ? x.ctc_current + ' LPA' : '',
                     (+x.notice_period > 0) ? 'NP ' + x.notice_period + 'd' : ''].filter(Boolean).join(' · ');
         var fl = (x.flags || []).map(function(f){
-          var c = /target|fits/.test(f) ? 'ok' : /budget|far|relocation|expects|was |mentions|client/.test(f) ? 'warn' : '';
+          var c = /^target/.test(f) ? 'ok' : /budget|far|relocation|expects|was |mentions|client|nearby|check|looks like/.test(f) ? 'warn' : '';
           return '<span class="mt-b ' + c + '">' + q(f) + '</span>'; }).join('');
         var ai = x.ai ? '<div class="mt-ai"><b class="' + x.ai.verdict + '">' + x.ai.verdict + ' ' + Math.round(x.ai.score) + '</b>' + q(x.ai.reason || '') + '</div>' : '';
         var why = (x.why_out && x.why_out.length) ? '<div class="mt-why">Out of range: ' + q(x.why_out.join(' · ')) + '</div>' : '';
@@ -26290,7 +26296,7 @@ async function _bdhDone(id, box){
           + '<div class="mt-meta">' + q(meta) + '</div>'
           + '<div class="mt-badges">' + whereBadge(x)
           + (x.resume_in_vector ? '<span class="mt-b cv" title="Resume text is part of this AI match">Resume in AI</span>' : '<span class="mt-b nocv" title="Matched on profile only (no readable resume in the vector)">Profile only</span>')
-          + (x.also_in ? '<span class="mt-b">+' + x.also_in + ' more record' + (x.also_in > 1 ? 's' : '') + '</span>' : '') + fl + '</div>' + ai + why + nf + '</div>'
+          + (x.also_in ? '<span class="mt-b">+' + x.also_in + ' more record' + (x.also_in > 1 ? 's' : '') + '</span>' : '') + fl + '</div>' + (x.why ? '<div class="mt-why" style="color:var(--muted)">Why: ' + q(x.why) + '</div>' : '') + ai + why + nf + '</div>'
           + scoreBox(x.score, lo, hi, x)
           + '<div class="mt-act">'
           + (x.phone ? '<button class="btn btn-o" style="font-size:12px;padding:6px 9px" data-mt="call" data-phone="' + q(x.phone) + '" data-name="' + q(x.name) + '" title="Call on my phone">&#128222;</button>' : '')
@@ -26302,8 +26308,8 @@ async function _bdhDone(id, box){
       }).join('') + '</div>';
       if (r.more) html += '<div style="text-align:center;margin-top:12px"><button class="btn btn-o" data-mt="more" style="font-size:12px">Show more</button></div>';
     }
-    html += '<div class="mt-note">Searched ' + (r.scanned || 0) + ' candidates with an AI profile. Score = role fit 40, core skills 25, experience 15, CTC 10, location 10 (a part shown as ? is not counted); after an AI check the AI’s verdict carries 60%.'
-      + (r.not_embedded ? ' ' + r.not_embedded + ' candidate' + (r.not_embedded > 1 ? 's are' : ' is') + ' still waiting for their AI profile and cannot be matched yet (this fills up automatically in the background).' : '') + '</div></div>';
+    html += '<div class="mt-note">Checked ' + (r.scanned || 0) + ' records. Score = function 22, core skills 20, AI 15, experience 10, location 10, company 10, title 8, CTC 5. What the job does not ask for is not counted; a “?” is missing on the profile and counts low. After an AI check the AI’s verdict carries 60%.'
+      + (r.not_embedded ? ' ' + r.not_embedded + ' of them have no AI score yet; they are matched on the other parts.' : '') + '</div></div>';
     el.innerHTML = html;
     bind(el, m, st);
   }
@@ -26322,6 +26328,7 @@ async function _bdhDone(id, box){
       if (k === 'open') { if (typeof openCandidateInNewTab === 'function') openCandidateInNewTab(id, +b.getAttribute('data-mid') || null); return; }
       if (k === 'call') { if (typeof pushCall === 'function') pushCall(b.getAttribute('data-phone'), b.getAttribute('data-name')); return; }
       if (k === 'add-one') return addToJob(el, m, st, [id]);
+      if (k === 'over') { st.over = !st.over; st.sel = {}; return renderMatchingCandidates(el); }
       if (k === 'out') { st.out = b.checked; st.sel = {}; return renderMatchingCandidates(el); }
       if (k === 'hidden') { st.hidden = b.checked; st.sel = {}; return renderMatchingCandidates(el); }
       if (k === 'nofit' || k === 'fit-undo') {

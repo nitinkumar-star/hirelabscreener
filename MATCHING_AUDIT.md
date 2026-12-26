@@ -1,5 +1,7 @@
 # Matching Candidates: audit (26 Dec 2026)
 
+> **Update, Dec 2026:** steps 1 to 6 of the plan are done. See `MATCHING_V3_DEPLOY.md`. The text below describes the code as it was before.
+
 Phase 1, read-only. No application code was changed. This repository is public, so client names, candidate names and database counts are left out. Every profile below is made up.
 
 **Main finding.** The list is wrong for two separate reasons.

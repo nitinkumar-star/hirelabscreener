@@ -9,11 +9,12 @@ RecruitOS — Vector matching tabs (Oct 2026)
 
 Candidate -> jobs ("Job Matching") still ranks by embeddings only.
 
-Mandate -> candidates (Dec 2026): the vector only RETRIEVES the closest few
-hundred people; they are then RANKED by modules/match_rank.py (role fit
-calibrated against the whole database, core skills, experience, CTC, location,
-target / avoid companies, excluded terms, rejections by the same client, the
-recruiter's own "Not a fit" marks) and, once checked, by the AI verdict.
+Mandate -> candidates (v3, Dec 2026): EVERY person the user may see is scored by
+modules/match_rank.py: function first, then core skills, title, company,
+experience, CTC, location and, when there is one, the AI vector. Nobody needs a
+vector to be listed, and the tab works when the AI account is off. Rejections by
+the same client, old "not suitable / not interested" stages, the recruiter's own
+"Not a fit" marks and the AI verdict are applied on top.
 
 A candidate row belongs to ONE mandate. Adding someone who already sits in
 another job makes a COPY in this job (owner's decision, Oct 2026; since
@@ -55,7 +56,6 @@ DEAD_STAGES = {'not interested', 'not suitable', 'screened-out', 'client rejecte
                'client rejected after interview', 'interview backout'}
 MAX_ADD = 200
 CLIENT_REJECT_STAGES = ('client rejected on paper', 'client rejected after interview')
-RERANK_POOL = 400          # closest people by vector that get the full score
 AI_CHECK_MAX = 30          # people per AI check
 
 
@@ -270,6 +270,59 @@ def _jd_vector(conn, mid):
     return (v, None) if v is not None else (None, 'Could not build the JD vector right now. Try again in a minute.')
 
 
+def _ai_vector(conn, core, m):
+    """(JD vector or None, note for the recruiter or '', pending message or '').
+    A missing vector never stops the tab; the last good one is used when the JD
+    could not be embedded again."""
+    if not _has_jd_content(core, m):
+        return None, '', 'This job has no JD yet. Add the JD (or must-have skills) in Mandate Setup to get matches.'
+    v, _msg = _jd_vector(conn, m['id'])
+    if v is not None:
+        return list(v), '', ''
+    from modules import embed_guard
+    key = core.get_setting('embedding_api_key', '')
+    err = getattr(core, '_LAST_EMBED_ERROR', '') if key else 'no embedding API key set'
+    try:
+        r = conn.execute('SELECT embedding_vec FROM mandate_vectors WHERE mandate_id=? AND embedding_vec IS NOT NULL',
+                         (m['id'],)).fetchone()
+        old = _vec(r['embedding_vec']) if r else None
+    except Exception:
+        old = None
+    note = embed_guard.off_message(err, core.get_setting('embedding_base_url', ''))
+    if old is not None and len(old):
+        return [float(x) for x in old], note + ' The AI part of the score uses the earlier version of this JD.', ''
+    return None, note, ''
+
+
+def _best_record(rows):
+    """The record that speaks for a person with several: the most complete, then the newest."""
+    filled = lambda r: sum(1 for k in ('designation', 'company', 'experience', 'ctc_current', 'location', 'key_skills')
+                           if str(r[k] or '').strip() not in ('', '0', '0.0', '[]'))
+    return max(rows, key=lambda r: (filled(r), str(r['updated_at'] or ''), r['id']))
+
+
+def _stage_dates(conn, rows):
+    """{candidate id: when it got its present stage}"""
+    out = {}
+    ids = {int(r['id']): (r['stage'] or '').strip().lower() for r in rows}
+    lst = list(ids)
+    for i in range(0, len(lst), 500):
+        ch = lst[i:i + 500]
+        for h in conn.execute(f"SELECT candidate_id, to_stage, created_at FROM stage_history WHERE candidate_id IN "
+                              f"({','.join('?' * len(ch))}) ORDER BY id", ch):
+            if (h['to_stage'] or '').strip().lower() == ids[h['candidate_id']]:
+                out[h['candidate_id']] = h['created_at'] or ''
+    return out
+
+
+def _month(iso):
+    try:
+        import datetime
+        return datetime.date.fromisoformat(str(iso)[:10]).strftime('%b %Y')
+    except ValueError:
+        return ''
+
+
 def _job_context(conn, core, m):
     """(spec, breakdown, rules) for one job. Never calls the AI: an existing
     job breakdown is used when there is one, else the mandate's own fields."""
@@ -359,7 +412,7 @@ def _card(conn, r):
 SCORE_COLS = ('c.id, c.name, c.designation, c.company, c.experience, c.location, c.preferred_location, c.phone, c.email, '
               'c.stage, c.mandate_id, c.copied_from, c.cv_path, c.embedding_text_version, c.embedding_text, c.ctc_current, '
               'c.ctc_expected, c.notice_period, c.key_skills, c.secondary_skills, c.key_skill_tags, c.domain_tags, '
-              'c.product_handles, c.function_tags, c.industry_background, c.career_summary, c.qualification, '
+              'c.product_handles, c.function_tags, c.role_family, c.updated_at, c.industry_background, c.career_summary, c.qualification, '
               'm.role AS m_role, m.client AS m_client, m.status AS m_status')
 
 
@@ -378,9 +431,10 @@ def _score_cols(conn):
 @bp.route('/mandate/<int:mid>/candidates', methods=['GET'])
 @login_required
 def mandate_candidates(mid):
-    """Closest people by vector, ranked by modules/match_rank.py.
+    """Everybody the user may see, ranked by modules/match_rank.py.
     ?limit= (50) ?min= final score floor ?show_out=1 also list out-of-range people
-    ?show_hidden=1 also list people marked "Not a fit"."""
+    ?show_hidden=1 also list people marked "Not a fit"
+    ?include_over=1 people who fit but are more than 20% over budget join the list."""
     from modules import match_rank as mr
     core = _core()
     co = _cid()
@@ -391,19 +445,23 @@ def mandate_candidates(mid):
         return _err('limit/min must be numbers')
     show_out = request.args.get('show_out') in ('1', 'true')
     show_hidden = request.args.get('show_hidden') in ('1', 'true')
+    include_over = request.args.get('include_over') in ('1', 'true')
     conn = get_db()
     try:
         m = conn.execute('SELECT * FROM mandates WHERE id=? AND owner_id=?', (mid, co)).fetchone()
         if not m:
             return _err('Not found', 404)
-        jd, msg = _jd_vector(conn, mid)
-        if jd is None:
-            return jsonify({'ok': True, 'pending': True, 'results': [], 'message': msg})
-        # every embedded candidate the caller may see (recruiter scope is inside _search_rank);
-        # all scores are kept so the role part can be calibrated against the whole database
+        jd, ai_note, pending = _ai_vector(conn, core, m)
+        if pending:
+            return jsonify({'ok': True, 'pending': True, 'results': [], 'message': pending})
+        # AI similarity of everybody who has a vector (recruiter scope is inside _search_rank)
         max_c = int(core._search_cfg('search_max_candidates'))
-        ranked, scanned = core._search_rank(conn, list(jd), -1.0, max_c, max_c, co)
-        mean, std = mr.calibrate([s for s, _c in ranked])
+        ranked, scanned = core._search_rank(conn, jd, -1.0, max_c, max_c, co) if jd is not None else ([], 0)
+        if jd is not None and scanned and not ranked:
+            ai_note = ('AI search is off: the profiles were read by another AI model than this JD. People are matched on '
+                       'function, company, skills, title, experience, CTC and city.')
+        sim_of = {cid: s for s, cid in ranked}
+        mean, std = mr.calibrate(sim_of.values())
         spec, _prof, _rules = _job_context(conn, core, m)
         in_keys, in_phones = _people_in_mandate(conn, mid, co)
         rej_keys, rej_phones = _client_rejected(conn, co, m['client'])
@@ -415,39 +473,42 @@ def mandate_candidates(mid):
             central_mid = int(core.get_or_create_central_mandate() or 0)
         except Exception:
             pass
-        pool_n = max(RERANK_POOL, limit * 4)
-        top = ranked[:pool_n * 2]                          # extra room for people already in the job / duplicates
-        sim_of = {cid: s for s, cid in top}
-        ids = [cid for _s, cid in top]
-        rows = {}
-        cols = _score_cols(conn)
-        for i in range(0, len(ids), 500):
-            chunk = ids[i:i + 500]
-            q = ','.join('?' * len(chunk))
-            for r in conn.execute(f"SELECT {cols} FROM candidates c LEFT JOIN mandates m ON m.id=c.mandate_id "
-                                  f"WHERE c.id IN ({q})", chunk):
-                rows[r['id']] = r
-        people, order, hidden_nofit = {}, [], 0
-        for cid in ids:                                    # closest first, so a person's best record wins
-            r = rows.get(cid)
-            if not r:
-                continue
-            key = _person_key(r)
-            ph = _digits(r['phone'])
-            if key in in_keys or cid in in_keys or (ph and ph in in_phones):
+        # the same scope _search_rank uses: this company, and for a recruiter the
+        # pool plus the jobs assigned to them
+        scope, sp = core._cs('c.mandate_id')
+        rows = conn.execute(f"SELECT {_score_cols(conn)} FROM candidates c LEFT JOIN mandates m ON m.id=c.mandate_id "
+                            f"WHERE c.owner_id=?{scope} ORDER BY c.id LIMIT ?", [co] + sp + [max_c]).fetchall()
+        groups, by_key = [], {}
+        for r in rows:                                     # one group per person: copies, or the same phone
+            key, ph = _person_key(r), _digits(r['phone'])
+            g = by_key.get(('p', key)) or (by_key.get(('ph', ph)) if ph else None)
+            if g is None:
+                g = []
+                groups.append(g)
+            g.append(r)
+            by_key[('p', key)] = g
+            if ph:
+                by_key.setdefault(('ph', ph), g)
+        old_no = [r for r in rows if (r['stage'] or '').strip().lower() in DEAD_STAGES]
+        said_no = _stage_dates(conn, old_no)
+        order = []
+        for g in groups:
+            keys = {_person_key(r) for r in g} | {int(r['id']) for r in g}
+            phones = {_digits(r['phone']) for r in g} - {''}
+            if keys & in_keys or phones & in_phones:
                 continue                                   # already in this job
-            gk = ('p', key)
-            if gk in people:
-                people[gk]['also_in'] += 1
-                continue
-            if ph and ('ph', ph) in people:                # same phone = same person (old duplicates)
-                people[('ph', ph)]['also_in'] += 1
-                continue
+            r = _best_record(g)
+            cid, key = r['id'], _person_key(r)
+            sims = [sim_of[x['id']] for x in g if x['id'] in sim_of]
+            sim = sim_of.get(cid, max(sims) if sims else None)
             kind = _where_kind(r, central_mid)
-            sc = mr.score(r, spec, sim_of[cid], mean, std, r['embedding_text'] or '')
-            if kind == 'dead':
-                mr.penalise(sc, 5, 'was ' + (r['stage'] or 'rejected').lower())
-            if key in rej_keys or (ph and ph in rej_phones):
+            sc = mr.score(r, spec, sim, mean, std, r['embedding_text'] or '')
+            no = [x for x in g if (x['stage'] or '').strip().lower() in DEAD_STAGES]
+            if no:                                         # on any job, open or closed: lower, and say when
+                last = max(no, key=lambda x: said_no.get(x['id'], ''))
+                when = _month(said_no.get(last['id'], ''))
+                mr.penalise(sc, 5, 'was ' + last['stage'].strip().lower() + (' (%s)' % when if when else ''))
+            if keys & rej_keys or phones & rej_phones:
                 mr.mark_out(sc, 'Rejected by %s before' % (m['client'] or 'this client'))
             ai = cache.get(cid)
             if ai is not None and ai['job_hash'] == job_hash and ai['card_hash'] == _h(_card(conn, r)):
@@ -461,22 +522,23 @@ def mandate_candidates(mid):
                 'id': r['id'], 'name': r['name'] or '', 'designation': r['designation'] or '',
                 'company': r['company'] or '', 'experience': r['experience'], 'location': r['location'] or '',
                 'phone': r['phone'] or '', 'ctc_current': r['ctc_current'], 'notice_period': r['notice_period'],
-                'vector_score': _pct(sim_of[cid]), 'where': kind,
+                'vector_score': _pct(sim) if sim is not None else None, 'where': kind,
                 'current_job': '' if kind == 'pool' else ((r['m_role'] or '') + (' — ' + r['m_client'] if r['m_client'] else '')),
                 'current_mandate_id': r['mandate_id'], 'current_stage': r['stage'] or '',
                 'resume_in_vector': bool(r['cv_path']) and (r['embedding_text_version'] or '').endswith('v2'),
-                'action': 'move' if kind == 'pool' else 'copy', 'also_in': 0,
-                'not_a_fit': key in nofit, 'not_a_fit_reason': nofit.get(key, ''),
+                'action': 'move' if kind == 'pool' else 'copy', 'also_in': len(g) - 1,
+                'not_a_fit': bool(keys & set(nofit)),
+                'not_a_fit_reason': next((nofit[k] for k in keys if k in nofit), ''),
             }
             item.update(sc)
-            people[gk] = item
-            if ph:
-                people[('ph', ph)] = item
             order.append(item)
-            if len(order) >= pool_n:
-                break
-        # everyone in range first, then the out-of-range people (only listed with ?show_out=1)
-        order.sort(key=lambda x: (x['out_of_range'], -x['score'], -x['vector_score']))
+        n_over = sum(1 for x in order if x['over_budget_fit'] and not x['not_a_fit'])
+        if include_over:
+            for x in order:
+                mr.include_over_budget(x)
+        # in range first; the job's own function before nearby / unclear ones; an AI "skip" last
+        order.sort(key=lambda x: (x['out_of_range'], 2 if (x.get('ai') or {}).get('verdict') == 'skip' else x['tier'],
+                                  -x['score'], -(x['vector_score'] or 0), x['id']))
         n_out = sum(1 for x in order if x['out_of_range'] and not x['not_a_fit'])
         hidden_nofit = sum(1 for x in order if x['not_a_fit'])
         shown = [x for x in order
@@ -487,7 +549,10 @@ def mandate_candidates(mid):
             "SELECT COUNT(*) FROM candidates WHERE owner_id=? AND (embedding IS NULL OR embedding IN ('', '[]'))",
             (co,)).fetchone()[0]
         return jsonify({'ok': True, 'mandate_id': mid, 'job': (m['role'] or '') + (' — ' + m['client'] if m['client'] else ''),
-                        'results': shown[:limit], 'scanned': scanned, 'not_embedded': not_embedded,
+                        'results': shown[:limit], 'scanned': len(rows), 'with_ai': len(sim_of),
+                        'ai_search': {'on': bool(sim_of), 'message': ai_note},
+                        'job_function': mr.mt.FUNCTIONS.get(spec['function'], ''),
+                        'over_budget': n_over, 'include_over': include_over, 'not_embedded': not_embedded,
                         'more': len(shown) > limit, 'out_of_range': n_out, 'not_a_fit': hidden_nofit,
                         'ai_checked': sum(1 for x in shown[:limit] if x.get('ai')),
                         'job_limits': {'exp_min': spec['exp_min'], 'exp_max': spec['exp_max'], 'ctc_max': spec['ctc_max'],
@@ -587,7 +652,7 @@ def _ai_system(conn, core, m, with_past=True):
 def _ai_job_hash(conn, core, m):
     """Changes when the job, its breakdown or its rules change (not with every new past decision)."""
     try:
-        return _h(_ai_system(conn, core, m, with_past=False)[0])
+        return _h('v3|' + _ai_system(conn, core, m, with_past=False)[0])    # v3: 20% over budget is no reject
     except Exception:
         return ''
 
@@ -643,10 +708,11 @@ def mandate_ai_check(mid):
         if not cards:
             return _err('None of these candidates has enough profile data for an AI check.', 400)
 
+        companies = mr.mt.resolve_companies(prof.get('companies'), m['client'])
         facts = {}
         for c in cards:
             r = rows[int(c['key'])]
-            f = cf.card_facts(c['text'], limits, prof.get('companies'))
+            f = cf.card_facts(c['text'], limits, companies)
             # the ATS has these as fields: trust them over the text
             if (r['experience'] or 0) > 0:
                 f['exp'] = float(r['experience'])
@@ -677,7 +743,7 @@ def mandate_ai_check(mid):
             if rub:
                 for k in ck:
                     if k in rub:
-                        x = cf.combine(rub[k], facts[k], limits,
+                        x = cf.combine(rub[k], facts[k], limits, over_ok=mr.OVER_OK,
                                        budget_relaxed=relaxed_ok and bool(rub[k].get('budget_ok_by_rule')))
                         x['key'] = k
                         res.append(x)

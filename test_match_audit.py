@@ -1,12 +1,10 @@
 """
 Matching audit (Dec 2026) — one test per confirmed cause, see MATCHING_AUDIT.md.
 
-Every test states the behaviour we WANT. Today's code fails them, so each one is
-marked xfail(strict): the suite stays green now, and the day a cause is fixed its
-test "unexpectedly passes", which forces the marker to be removed.
+Written while these behaviours were broken; all but one are fixed since matching
+v3. The one still marked xfail(strict) belongs to the move to Google vectors.
 
-  See them fail:   pytest test_match_audit.py -q --runxfail
-  Ranking today:   python test_match_audit.py
+  Ranking of the test set:   python test_match_audit.py
 
 All people are made up.
 """
@@ -97,25 +95,22 @@ PEOPLE = [
 def ranking():
     # nobody writes the breakdown perfectly: core items are full phrases, as the AI writes them
     out = [(lab, grp, run(p, sim=sim)) for lab, grp, sim, p in PEOPLE]
-    out.sort(key=lambda x: (x[2]['out_of_range'], -x[2]['score']))
+    out.sort(key=lambda x: (x[2]['out_of_range'], x[2]['tier'], -x[2]['score']))
     return out
 
 
 # ══ causes from the brief ════════════════════════════════════════════════
-@todo('4: no function check')
 def test_c04_wrong_function_ranks_below_sales():
     r = ranking()
     pos = {lab[:3]: i for i, (lab, _g, _x) in enumerate(r)}
     assert max(pos[p] for p in ('P01', 'P02', 'P03', 'P04', 'P05')) < min(pos[p] for p in ('P13', 'P14', 'P15', 'P16', 'P17'))
 
 
-@todo('5: company names word for word')
 @pytest.mark.parametrize('co', ['Siemens Ltd', 'ABB', 'Schneider Electric', 'Legrand', 'C and S Electric Ltd'])
 def test_c05_target_company_despite_india_ltd_and(co):
     assert 'target co.' in run(person(company=co))['flags']
 
 
-@todo('5: avoid list word for word')
 def test_c05_avoid_company_despite_suffix():
     s = spec({'client': ''})
     assert run(person(company='Acme Switchgear'), s)['out_of_range']
@@ -126,22 +121,18 @@ def test_c05_guard_tata_power_is_not_tata_projects():
     assert 'target co.' not in run(person(company='Tata Projects'))['flags']
 
 
-@todo('6: core skills full phrase')
 def test_c06_core_skill_partial_credit():
     assert run(person())['skills']['hit'] >= 1
 
 
-@todo('7: fitting titles full phrase')
 def test_c07_title_partial():
     assert run(person(designation='Area Sales Manager'))['title_fit']
 
 
-@todo('8: slash in breakdown location')
 def test_c08_slash_location_from_breakdown():
     assert run(person(location='Bengaluru'), spec({'location': ''}))['parts']['location'] == 100
 
 
-@todo('9: empty fields left out of the score')
 def test_c09_blank_profile_not_above_complete_one():
     """On a job without core skills, a bare designation beats a full profile
     that is slightly too senior and lives in another city."""
@@ -151,14 +142,12 @@ def test_c09_blank_profile_not_above_complete_one():
     assert blank['score'] < full['score']
 
 
-@todo('10: one excluded word in the skills hides a good person')
 def test_c10_excluded_word_in_skills_is_a_flag():
     s = spec(bool_excluded=['EPC'])
     r = run(person(key_skills='["LV switchgear", "sales to EPC", "MCCB"]'), s)
     assert not r['out_of_range']
 
 
-@todo('10: budget - owner wants up to 20% over to stay visible')
 def test_c10_up_to_20_percent_over_budget_stays():
     assert not run(person(ctc_current=18.5))['out_of_range']
 
@@ -166,17 +155,14 @@ def test_c10_up_to_20_percent_over_budget_stays():
 CARD = 'Asha Example\nSave\n8y 2m\n₹ 12 Lacs\nBengaluru\nCurrent\nArea Sales Manager at %s\nPrevious\nSales Engineer at %s\n'
 
 
-@todo('11: two-line Naukri card')
 def test_c11_current_line_reads_next_line():
     assert 'ABB' in cf.current_line(CARD % ('ABB India Ltd', 'Havells'))
 
 
-@todo('11: target employer on a two-line card')
 def test_c11_target_on_two_line_card():
     assert cf.company_class(CARD % ('ABB India Ltd', 'Havells'), {'target': ['ABB']})[0] == 'target'
 
 
-@todo('11: avoid employer on a two-line card')
 def test_c11_avoid_on_two_line_card():
     f = cf.card_facts(CARD % ('Acme Switchgear', 'Havells'), {}, {'avoid': ['Acme Switchgear']})
     v = cf.combine({'role_fit': 4, 'domain_fit': 4, 'core_fit': 3}, f, {})
@@ -184,12 +170,10 @@ def test_c11_avoid_on_two_line_card():
 
 
 # ══ causes found during the audit ════════════════════════════════════════
-@todo('A: "City, India" counts as open to any city')
 def test_a_city_comma_india_is_not_anywhere():
     assert run(person(location='Kochi, India'))['parts']['location'] == 30
 
 
-@todo('B: a state as the job location')
 def test_b_state_location_covers_its_cities():
     assert run(person(location='Ahmedabad'), spec({'location': 'Gujarat'}))['parts']['location'] == 100
 
@@ -235,36 +219,77 @@ def get(srv):
     return a.get(f'/api/match/mandate/{MID}/candidates?show_out=1').get_json()
 
 
-@todo('2: people without a vector')
 def test_c02_person_without_vector_is_listed(srv):
     assert P_NOVEC in [x['id'] for x in get(srv)['results']]
 
 
-@todo('C: a rejected person on a CLOSED job carries no warning')
 def test_c_rejected_on_closed_job_is_flagged(srv):
     row = next(x for x in get(srv)['results'] if x['id'] == P_REJ)
     assert any('not suitable' in f for f in row['flags'])
 
 
-@todo('3: HTTP 402 is retried')
 def test_c03_no_balance_is_not_retryable(srv):
     assert not srv._is_retryable_embed_error(E402)
 
 
-@todo('3: the reconciler queues the same people again')
-def test_c03_reconciler_does_not_requeue_no_balance(srv):
+def _worker(srv, monkeypatch, cycles):
+    import time
+    n = {'n': 0}
+
+    class Stop(BaseException):
+        pass
+
+    def fake_sleep(_x):
+        n['n'] += 1
+        if n['n'] > cycles:
+            raise Stop()
+    monkeypatch.setattr(time, 'sleep', fake_sleep)
+    with pytest.raises(Stop):
+        srv._embedding_worker_loop()
+
+
+class _Resp:
+    def __init__(self, code, n=1):
+        self.status_code, self.text, self.n = code, '{"detail":"Insufficient account balance"}', n
+
+    def json(self):
+        return {'data': [{'embedding': [1.0, 0.0, 0.0]}] * self.n}
+
+
+def test_c03_no_balance_is_one_call_then_a_pause_then_recovery(srv, monkeypatch):
+    import requests
+    from modules import embed_guard as eg
     c = srv.get_db()
-    c.execute("UPDATE embedding_jobs SET status='cancelled'")
-    c.execute("INSERT INTO embedding_jobs (candidate_id, status, last_error, completed_at, created_at) "
-              "VALUES (?, 'failed', ?, '2026-01-01T00:00:00', '2026-01-01T00:00:00')", (P_NOVEC, E402))
+    c.execute("DELETE FROM embedding_jobs")
+    ids = [c.execute("INSERT INTO candidates (mandate_id, name, designation, owner_id, created_at) VALUES (?,?,?,?,?)",
+                     (MCLOSED, 'Q%d' % i, 'Engineer', CO, srv.ts())).lastrowid for i in range(6)]
+    c.execute("INSERT OR REPLACE INTO tenant_settings (company_id, key, value) VALUES (?, 'embedding_api_key', 'cokey')", (CO,))
     c.commit()
-    srv._reconcile_missing_embeddings(c, 200)
-    n = c.execute("SELECT COUNT(*) FROM embedding_jobs WHERE candidate_id=? AND status='pending'", (P_NOVEC,)).fetchone()[0]
-    c.execute('DELETE FROM embedding_jobs WHERE candidate_id=?', (P_NOVEC,)); c.commit(); c.close()
-    assert n == 0
+    # only this company's people: other tests share the database
+    monkeypatch.setattr(srv, '_reconcile_missing_embeddings', lambda conn, cap: [srv.queue_embedding_job(i, conn) for i in ids])
+    monkeypatch.setattr(srv, '_backfill_mandate_jd', lambda *a: 0)
+    monkeypatch.setattr(srv, '_embed_cfg', lambda k: {'embed_interval_ms': 0}.get(k, srv._EMBED_CFG_DEFAULTS[k]))
+    calls = []
+    monkeypatch.setattr(requests, 'post', lambda *a, **k: calls.append(1) or _Resp(402))
+    eg._blocked.clear()
+    _worker(srv, monkeypatch, 80)
+    jobs = c.execute('SELECT status, retry_count FROM embedding_jobs').fetchall()
+    assert len(calls) == 1                                       # one probe, not 6 people x 6 tries
+    assert len(jobs) == 6 and {(j[0], j[1]) for j in jobs} == {('retrying', 0)}   # waiting, nothing used up
+    # somebody pays; the next user action works and wakes the queue
+    monkeypatch.setattr(requests, 'post', lambda *a, **k: _Resp(200))
+    monkeypatch.setattr(eg, 'PAUSE_USER', -1)
+    with srv.tenant_pin(CO):
+        assert srv.embed_one('hello')
+    _worker(srv, monkeypatch, 80)
+    q = ','.join('?' * len(ids))
+    assert c.execute(f"SELECT COUNT(*) FROM candidates WHERE id IN ({q}) AND embedding_status='completed'", ids).fetchone()[0] == 6
+    c.execute(f'DELETE FROM candidates WHERE id IN ({q})', ids)
+    c.execute('DELETE FROM embedding_jobs')
+    c.execute("DELETE FROM tenant_settings WHERE company_id=? AND key='embedding_api_key'", (CO,))
+    c.commit(); c.close()
 
 
-@todo('D: a failed JD embed erases the good JD vector')
 def test_d_failed_jd_embed_keeps_old_vector(srv, monkeypatch):
     c = srv.get_db()
     m = c.execute('SELECT * FROM mandates WHERE id=?', (MID,)).fetchone()
@@ -277,14 +302,28 @@ def test_d_failed_jd_embed_keeps_old_vector(srv, monkeypatch):
     assert now == old
 
 
-@todo('1: no JD vector and no balance = empty tab')
 def test_c01_matching_works_without_ai(srv, monkeypatch):
     monkeypatch.setattr(srv, '_embed_texts', lambda t: None)
     monkeypatch.setattr(srv, '_mandate_jd_vector', lambda conn, mid: None)
     assert get(srv)['results']
 
 
-@todo('E: another provider with another vector size drops everybody')
+def test_c01_message_says_why_and_old_vector_is_used(srv, monkeypatch):
+    from modules import embed_guard as eg
+    monkeypatch.setattr(srv, '_embed_texts', lambda t: None)
+    monkeypatch.setattr(srv, '_LAST_EMBED_ERROR', E402)
+    real = srv.get_setting
+    monkeypatch.setattr(srv, 'get_setting', lambda k, d='': 'k' if k == 'embedding_api_key' else real(k, d))
+    c = srv.get_db()
+    c.execute("UPDATE mandate_vectors SET status='pending' WHERE mandate_id=?", (MID,))    # the JD was edited
+    c.commit()
+    r = get(srv)
+    c.execute("UPDATE mandate_vectors SET status='completed' WHERE mandate_id=?", (MID,)); c.commit(); c.close()
+    assert 'Jina balance is finished' in r['ai_search']['message'] and 'earlier version' in r['ai_search']['message']
+    assert r['ai_search']['on'] and next(x for x in r['results'] if x['id'] == P_VEC)['vector_score'] == 100
+    assert eg.off_message('HTTP 500', 'https://generativelanguage.googleapis.com/x').startswith('AI search is off: Google did not')
+
+
 def test_e_new_vector_size_does_not_empty_the_list(srv, monkeypatch):
     monkeypatch.setattr(srv, '_mandate_jd_vector', lambda conn, mid: [1.0, 0.0, 0.0, 0.0])
     assert get(srv)['results']
@@ -301,7 +340,6 @@ def test_f_model_stamp_follows_settings(srv, monkeypatch):
     assert got == 'gemini-embedding-2'
 
 
-@todo('G: background JD embedding ignores a company-only key')
 def test_g_jd_backfill_uses_company_key(srv, monkeypatch):
     calls = []
     monkeypatch.setattr(srv, 'embed_mandate_jd', lambda conn, m, key: calls.append(m['id']))
@@ -314,9 +352,73 @@ def test_g_jd_backfill_uses_company_key(srv, monkeypatch):
     assert calls
 
 
+# ══ owner's decisions ════════════════════════════════════════════════════
+def test_groups_of_the_test_set_come_out_in_order():
+    r = ranking()
+    order = [g for _l, g, x in r if not x['out_of_range']]
+    assert order[:4] == ['ideal'] * 4
+    last_sales = max(i for i, g in enumerate(order) if g in ('ideal', 'acceptable'))
+    first_near = min(i for i, g in enumerate(order) if g == 'nearby')
+    assert last_sales < first_near
+    out = {g for _l, g, x in r if x['out_of_range']}
+    assert out == {'wrong function', 'client employee', 'over budget >20%'}
+    for _l, g, x in r:
+        assert x['why']
+        if g == 'nearby':
+            assert any('nearby function' in f for f in x['flags'])
+        if g == 'incomplete':
+            assert 'check details' in x['flags']
+
+
+def test_over_budget_people_are_offered_not_mixed_in():
+    r = run(person(ctc_current=24))
+    assert r['out_of_range'] and r['over_budget_fit']
+    mr.include_over_budget(r)
+    assert not r['out_of_range'] and r['score'] > 60 and 'over budget' in r['flags']
+    wrong = run(person(ctc_current=24, designation='Production Manager'))
+    assert not wrong['over_budget_fit']                       # over budget is not the only problem
+
+
+def test_client_group_stays_visible_client_itself_does_not():
+    bd = dict(BREAKDOWN, companies={'target': ['Schneider Electric India'],
+                                    'avoid': ['Acme Switchgear', 'Schneider Electric India Pvt. Ltd. (client entity)']})
+    r = run(person(company='Schneider Electric'), spec(breakdown=bd))
+    assert not r['out_of_range'] and "client's group: check" in r['flags']
+    assert run(person(company='Acme Switchgear'), spec(breakdown=bd))['out_of_range']
+
+
+def test_production_job_has_quality_as_nearby():
+    s = spec({'role': 'Production Manager'})
+    assert run(person(designation='Production Engineer'), s)['function_match'] == 'same'
+    assert run(person(designation='Quality Manager'), s)['function_match'] == 'nearby'
+    assert run(person(designation='Sales Manager'), s)['out_of_range']
+
+
+def test_unclear_title_is_read_from_the_profile_and_never_a_hard_miss():
+    r = run(person(designation='Assistant Manager', key_skills='["LV Switchgear Sales", "Channel Sales"]'))
+    assert r['function_match'] == 'same' and r['tier'] == 0
+    d = run(person(designation='Senior Engineer', key_skills='["Panel Design", "Layout Design"]'))
+    assert d['function_match'] == 'other' and not d['out_of_range'] and d['tier'] == 1
+
+
+def test_people_without_vector_follow_the_recruiter_scope(srv):
+    """Everybody is listed now, so the scope must hold for people without a vector too."""
+    c = srv.get_db(); now = srv.ts()
+    c.execute("INSERT OR REPLACE INTO users (id, username, password_hash, display_name, role, status, company_id, "
+              "is_company_admin, created_at) VALUES (9702,'ma_rec','x','r','user','approved',?,0,?)", (CO, now))
+    c.execute("INSERT OR IGNORE INTO mandate_assignees (company_id, mandate_id, user_id, is_primary, added_by, added_at, "
+              "is_active) VALUES (?,?,9702,1,9702,?,1)", (CO, MID, now))
+    c.commit(); c.close()
+    a = srv.app.test_client()
+    with a.session_transaction() as s:
+        s['user_id'] = 9702
+    r = a.get(f'/api/match/mandate/{MID}/candidates?show_out=1').get_json()
+    assert r['ok'] and not {P_VEC, P_NOVEC, P_REJ} & {x['id'] for x in r['results']}
+
+
 if __name__ == '__main__':
     for i, (lab, grp, x) in enumerate(ranking(), 1):
         p = x['parts']
         print('| %d | %s | %s | %.1f | %s | %s |' % (i, lab, grp, x['score'], '/'.join(
-            '?' if p[k] is None else str(p[k]) for k in ('role', 'skills', 'exp', 'ctc', 'location')),
+            '?' if p[k] is None else str(p[k]) for k in ('function', 'skills', 'role', 'company', 'title', 'exp', 'location', 'ctc')),
             '; '.join(x['why_out'] or x['flags'])))
