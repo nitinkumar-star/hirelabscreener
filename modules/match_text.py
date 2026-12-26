@@ -139,6 +139,17 @@ _STATE_OF = {c: st for st, cs in _STATES.items() for c in cs.split()}
 _OPEN = {'anywhere', 'any', 'any where', 'pan india', 'all india', 'any location', 'open to relocate', 'open to any location',
          'willing to relocate', 'relocate', 'flexible', 'anywhere in india', 'across india', 'all over india', 'ready to relocate'}
 _COUNTRY = {'india', 'bharat'}
+# "Anywhere in South India" is the south only. 'delhi' stands for Delhi NCR here.
+_REGIONS = {
+    'south': {'andhra pradesh', 'karnataka', 'kerala', 'tamil nadu', 'telangana', 'puducherry'},
+    'north': {'delhi', 'haryana', 'himachal pradesh', 'jammu and kashmir', 'punjab', 'rajasthan', 'uttar pradesh', 'uttarakhand'},
+    'west': {'goa', 'gujarat', 'maharashtra', 'rajasthan'},
+    'east': {'bihar', 'jharkhand', 'odisha', 'west bengal'},
+    'north east': {'assam'},
+    'central': {'chhattisgarh', 'madhya pradesh'},
+}
+_REGION = re.compile(r'\b(north ?east|south|north|west|east|central)(?:ern)?(?: (?:india|indian|zone|region|part|parts|side|states?)\b|$)')
+_ANYWHERE = re.compile(r'^any ?(?:where|location|city)\b(?: (in|across|within|near|around)\b)?(?: the\b)?\s*')
 _KNOWN = sorted(set(_ALIAS) | set(_STATE_OF) | set(_STATES) | NCR, key=len, reverse=True)
 
 
@@ -156,26 +167,51 @@ def split_places(text):
     return out
 
 
+def _region(text):
+    return set().union(*(_REGIONS['north east' if r.replace(' ', '') == 'northeast' else r] for r in _REGION.findall(text)))
+
+
 class Places:
     """The places in one location text (or list). .cities / .states are normal
     names; .any is True when it says "anywhere". "India" means anywhere only when
-    it stands alone: "Kochi, India" is Kochi. "Remote" says nothing about moving."""
+    it stands alone: "Kochi, India" is Kochi. "Remote" says nothing about moving.
+    .open holds the states of a wide wish such as "Anywhere in South India"."""
 
     def __init__(self, text):
-        self.cities, self.states, self.any = set(), set(), False
+        self.cities, self.states, self.open, self.any = set(), set(), set(), False
         country = False
         for p in split_places(text):
             n = ' '.join(words(p))
-            if n in _OPEN or n.startswith('anywhere '):
+            if n in _OPEN:
                 self.any = True
+            elif _ANYWHERE.match(n):
+                self._anywhere(n)
+            elif _REGION.search(n) and not any((' %s ' % k) in (' %s ' % n) for k in _KNOWN):
+                self.open |= _region(n)
             elif n in _COUNTRY:
                 country = True
             elif n in ('remote', 'work from home', 'wfh', ''):
                 continue
             else:
                 self._add(n)
-        if country and not (self.cities or self.states):
+        if country and not (self.cities or self.states or self.open):
             self.any = True
+
+    def _anywhere(self, n):
+        m = _ANYWHERE.match(n)
+        rest = n[m.end():]
+        if not rest or rest in _OPEN or rest in _COUNTRY:
+            self.any = True
+        elif _REGION.search(rest):
+            self.open |= _region(rest)
+        elif any((' %s ' % k) in (' %s ' % rest) for k in _KNOWN):
+            p = Places('')
+            p._add(rest)
+            self.cities |= p.cities
+            self.open |= p.states
+        elif not m.group(1):
+            self.any = True                       # "anywhere is fine"
+        # "anywhere in the Gulf": a place we do not know says nothing about this job
 
     def _add(self, n):
         c = _ALIAS.get(n, n)
@@ -198,7 +234,7 @@ class Places:
                 self.cities.add(c)
 
     def __bool__(self):
-        return bool(self.cities or self.states or self.any)
+        return bool(self.cities or self.states or self.open or self.any)
 
 
 def place_fit(have, job):
@@ -211,10 +247,13 @@ def place_fit(have, job):
         return 100
     if (have.cities & NCR) and (job.cities & NCR):
         return 100
-    have_st = {_STATE_OF[c] for c in have.cities if c in _STATE_OF}
-    if have_st & job.states or have.states & job.states:
+    have_st = {_STATE_OF[c] for c in have.cities if c in _STATE_OF} | ({'delhi'} if have.cities & NCR else set())
+    job_wide = job.states | job.open
+    if (have_st | have.states) & job_wide:
         return 100
     job_st = {_STATE_OF[c] for c in job.cities if c in _STATE_OF}
+    if have.open & (job_wide | job_st | ({'delhi'} if job.cities & NCR else set())):
+        return 100
     if (have_st | have.states) & job_st:
         return 60
     return 30
@@ -223,9 +262,10 @@ def place_fit(have, job):
 def place_spellings(name):
     """Every way one place may be written on a card (for free-text search)."""
     p = Places(name)
-    out = set(p.cities) | set(p.states)
-    for st in p.states:
-        out |= set(_STATES[st].split())
+    states = p.states | p.open
+    out = set(p.cities) | states
+    for st in states:
+        out |= set(_STATES.get(st, '').split())
     if p.cities & {'ncr'}:
         out |= NCR
     out |= {a for a, c in _ALIAS.items() if c in out}

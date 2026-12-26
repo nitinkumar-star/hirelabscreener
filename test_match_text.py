@@ -29,7 +29,11 @@ def test_same_company(emp, name, yes):
     ('Bangalore / Bengaluru', 'Bengaluru', 100), ('Gujarat', 'Vadodara', 100), ('Madhya Pradesh / nearby MP territory', 'Bhopal', 100),
     ('Indore', 'Bhopal', 60), ('Indore', 'Remote, Chennai, Hyderabad', 30), ('Indore', 'Kochi, India', 30), ('Indore', 'India', 100),
     ('Indore', 'Anywhere in India', 100), ('Kolkata/Gurgaon', 'Noida', 100), ('Pan India', 'Pune', None), ('Mumbai, India', 'Kochi', 30),
-    ('Pune', '', None)])
+    ('Pune', '', None), ('Indore', 'Anywhere in South India', 30), ('Chennai', 'Anywhere in South India', 100), ('Indore', 'South India', 30),
+    ('Hyderabad', 'South', 100), ('Delhi', 'North India', 100), ('Noida', 'Northern region', 100), ('Pune', 'Anywhere in Maharashtra', 100),
+    ('Indore', 'Anywhere in Maharashtra', 30), ('Indore', 'Anywhere', 100), ('Indore', 'Anywhere is fine', 100), ('Indore', 'Anywhere in the Gulf', None),
+    ('Indore', 'South India, Indore', 100), ('Mumbai', 'North and West India', 100), ('Guwahati', 'North East India', 100), ('Guwahati', 'East India', 30),
+    ('South India', 'Chennai', 100), ('South India', 'Pune', 30), ('Delhi', 'Mumbai', 30), ('Kolkata', 'West Bengal', 60)])
 def test_place_fit(job, have, fit):
     assert mt.place_fit(mt.Places(have), mt.Places(job)) == fit
 
