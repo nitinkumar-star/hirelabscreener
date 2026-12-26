@@ -470,12 +470,13 @@ SCREEN_TIMEOUT = 60       # seconds per call; one retry
 def _screen_chunk(core, key, system, chunk, facts):
     """(raw, None) or (None, exc). One retry on timeout / HTTP error / bad JSON."""
     from modules import card_facts as cf
+    from modules.sa_map import AI_EXTRA_TOKENS, AI_MARK
     user = 'CARDS:\n' + '\n\n'.join('[key: %s]\n%s\n%s' % (c['key'], cf.facts_line(facts[c['key']]), c['text'])
                                       for c in chunk)
     last = None
     for attempt in range(2):
         try:
-            return _ask_deepseek(core, key, system, user, max_tokens=200 + 130 * len(chunk),
+            return _ask_deepseek(core, key, system, user, max_tokens=200 + (130 + (AI_EXTRA_TOKENS if AI_MARK in system else 0)) * len(chunk),
                                  endpoint='naukri-screen', timeout=SCREEN_TIMEOUT), None
         except Exception as exc:
             if type(exc).__name__ == 'TokenCapError':
@@ -664,6 +665,9 @@ def screen_cards(conn, core, m, profiles, string_id=None):
     facts = {c['key']: cf.card_facts(c['text'], limits, companies) for c in clean}
     system = SCREEN_PROMPT_V2.format(budget=budget_line(m), rules=ai_rules['text'], job=job_brief(core, m),
                                      breakdown=breakdown, past=past_decisions(conn, m['id']))
+    from modules import sa_map
+    if sa_map.ai_on():                       # function and product tags in the same answer
+        system += sa_map.AI_PROMPT
     relaxed_ok = cf.rules_mention_budget(ai_rules['rules'])
 
     def build(chunk_keys, raw):
@@ -679,6 +683,9 @@ def screen_cards(conn, core, m, profiles, string_id=None):
                 continue
             r = cf.combine(it, facts[k], limits, budget_relaxed=relaxed_ok and bool(it.get('budget_ok_by_rule')))
             r['key'] = k
+            tags = sa_map.from_answer(it)
+            if tags:
+                r['tags'] = tags
             out.append(r)
         return out
 
