@@ -1,6 +1,6 @@
 /*
  * RA tab of a job and the RA Desk page (Research Agent, Wave 3A). Company admins only.
- * Server: modules/ra_desk.py, ra_notes.py, ra_coverage.py, ra_report.py, ra_pack.py. Look and helpers: ra-ui.js.
+ * Server: modules/ra_desk.py, ra_notes.py, ra_coverage.py, ra_report.py, ra_pack.py, ra_suggest.py. Look and helpers: ra-ui.js.
  *   RADesk.mountJob(el, mandate)   the RA tab
  *   RADesk.open()                  sidebar, RA Desk (#ra)
  */
@@ -199,6 +199,25 @@
     }; });
   }
 
+  // ── people RA suggested ───────────────────────────────────────────────────
+  var SAID = { open: ['Waiting for the recruiter', 'warn'], added: ['Added to the job', 'on'], not_fit: ['Not a fit', ''], removed: ['Taken back', ''] };
+  async function drawSuggested(box, mid, say) {
+    var d = await req('GET', '/ra/mandate/' + mid + '/suggestions');
+    if (!d || !d.ok) return failed(box, 'RA suggested', d);
+    box.innerHTML = '<div class="ra-h">RA suggested</div><div class="ra-sub">People in your ATS that RA would call for this job. They stand first on Matching Candidates, where the recruiter decides. ' + d.open + ' of ' + d.limit + ' waiting.</div>'
+      + '<div class="ra-err" role="alert">' + h(say || '') + '</div>'
+      + (d.suggestions.map(function (s) {
+        return '<div class="ra-a"><div style="flex:1 1 240px;min-width:0;overflow-wrap:anywhere"><span class="ra-tag ' + SAID[s.status][1] + '">' + SAID[s.status][0] + '</span> <b>' + h(s.name) + '</b> <span class="ra-sub">' + h([s.title, s.company].filter(Boolean).join(' at ')) + '</span>'
+          + '<div>' + h(s.reason) + '</div>' + (s.decided_by ? '<div class="ra-sub">' + h(s.decided_by) + ', ' + h(when(s.decided_at)) + (s.decided_reason ? ': ' + h(s.decided_reason) : '') + '</div>' : '')
+          + (s.not_seen_by.length ? '<div class="ra-tag warn" style="white-space:normal">' + h(s.not_seen_by.join(', ')) + ' cannot see this person, who is on a job that is not theirs.</div>' : '') + '</div>'
+          + (s.status === 'open' ? '<button class="btn btn-o" data-take="' + s.candidate_id + '">Take back</button>' : '') + '</div>'; }).join('') || '<div class="ra-sub" style="padding:10px 0">Nobody yet.</div>');
+    box.querySelectorAll('[data-take]').forEach(function (b) { b.onclick = async function () {
+      b.disabled = true;
+      var r = await req('POST', '/ra/mandate/' + mid + '/suggestions/remove', { candidate_id: +b.getAttribute('data-take') });
+      drawSuggested(box, mid, r && r.ok ? '' : err(r));
+    }; });
+  }
+
   // ── report card and Research Pack ─────────────────────────────────────────
   function lines(title, list) { return list && list.length ? '<div class="ra-sec">' + h(title) + '</div><ul class="rd-list" style="margin:0">' + list.map(function (x) { return '<li>' + h(x) + '</li>'; }).join('') + '</ul>' : ''; }
   function drawCard(box, mid) {
@@ -211,6 +230,7 @@
       var tag = function (n, t) { return '<span class="ra-tag">' + n + ' ' + t + '</span>'; };
       box.innerHTML = top + '</div><div class="ra-line" style="margin-top:10px">' + tag(d.new_companies.length, 'new companies') + tag(d.strings_run, 'strings run')
         + (d.strings_run ? tag(d.open_per_string, 'Open per string') + tag(d.new_per_string, 'new people per string') : '') + tag(d.shortlisted, 'shortlisted') + tag(d.selected, 'selected') + '</div>'
+        + (d.suggestions.suggested ? '<div class="ra-sub" style="margin-top:8px">People suggested: ' + d.suggestions.suggested + '. Added ' + d.suggestions.added + ', not a fit ' + d.suggestions.not_fit + ', waiting ' + d.suggestions.open + ', taken back ' + d.suggestions.removed + '.</div>' : '')
         + lines('New companies you confirmed', d.new_companies.length ? [d.new_companies.join(', ')] : [])
         + (d.strings.length ? lines('Strings', d.strings.map(function (s) { return s.number + ': ' + s.people + ' people, ' + s.open + ' Open, ' + s.new + ' new, ' + s.shortlisted + ' shortlisted, ' + s.selected + ' selected'; }))
           : '<div class="ra-sub" style="margin-top:8px">No recorded search was run for this job yet.</div>')
@@ -261,6 +281,7 @@
     RASearch.mount(m.id, w);
     if (window.RARules) RARules.mount(m.id, w);
     w.appendChild(cov); drawCoverage(card(cov, 'Coverage'), { mandate_id: m.id });
+    drawSuggested(card(w, 'RA suggested'), m.id);
     drawPack(card(w, 'Research Pack'), m.id);
     drawCard(card(w, 'RA report card'), m.id);
     drawReport(card(w, 'Client report'), m.id);

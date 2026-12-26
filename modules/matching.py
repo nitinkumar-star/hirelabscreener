@@ -33,7 +33,7 @@ import hashlib
 from flask import Blueprint, request, jsonify
 
 from modules.shared import get_db, ts, effective_company_id, real_user_id, login_required, _core
-from modules import register_migration
+from modules import ra_suggest, register_migration
 
 bp = Blueprint('matching', __name__, url_prefix='/api/match')
 
@@ -466,6 +466,8 @@ def mandate_candidates(mid):
         in_keys, in_phones = _people_in_mandate(conn, mid, co)
         rej_keys, rej_phones = _client_rejected(conn, co, m['client'])
         nofit = _not_a_fit(conn, co, mid)
+        ra_marks, ra_no = ra_suggest.marks(conn, co, mid), ra_suggest.marks(conn, co, mid, 'not_fit')
+        # "RA suggested": shown first, the score stays
         cache = _ai_cache(conn, co, mid)
         job_hash = _ai_job_hash(conn, core, m)
         central_mid = 0
@@ -528,6 +530,7 @@ def mandate_candidates(mid):
                 'resume_in_vector': bool(r['cv_path']) and (r['embedding_text_version'] or '').endswith('v2'),
                 'action': 'move' if kind == 'pool' else 'copy', 'also_in': len(g) - 1,
                 'not_a_fit': bool(keys & set(nofit)),
+                'ra': next((w[k] for w in (ra_marks, ra_no) for k in keys if k in w), None),
                 'not_a_fit_reason': next((nofit[k] for k in keys if k in nofit), ''),
             }
             item.update(sc)
@@ -537,14 +540,14 @@ def mandate_candidates(mid):
             for x in order:
                 mr.include_over_budget(x)
         # in range first; the job's own function before nearby / unclear ones; an AI "skip" last
-        order.sort(key=lambda x: (x['out_of_range'], 2 if (x.get('ai') or {}).get('verdict') == 'skip' else x['tier'],
+        order.sort(key=lambda x: (not x['ra'] or x['not_a_fit'], x['out_of_range'], 2 if (x.get('ai') or {}).get('verdict') == 'skip' else x['tier'],
                                   -x['score'], -(x['vector_score'] or 0), x['id']))
         n_out = sum(1 for x in order if x['out_of_range'] and not x['not_a_fit'])
         hidden_nofit = sum(1 for x in order if x['not_a_fit'])
         shown = [x for x in order
                  if (show_hidden or not x['not_a_fit'])
-                 and (show_out or not x['out_of_range'] or x['not_a_fit'])
-                 and x['score'] >= min_pct]
+                 and (x['ra'] or ((show_out or not x['out_of_range'] or x['not_a_fit'])
+                                  and x['score'] >= min_pct))]
         not_embedded = conn.execute(
             "SELECT COUNT(*) FROM candidates WHERE owner_id=? AND (embedding IS NULL OR embedding IN ('', '[]'))",
             (co,)).fetchone()[0]
@@ -566,12 +569,38 @@ def mandate_candidates(mid):
 # ══════════════════════════════════════════════════════════════════════════
 #  "Not a fit" — the recruiter's own mark, per job
 # ══════════════════════════════════════════════════════════════════════════
+def _set_fit(conn, co, mid, cid, verdict, reason):
+    """Save or clear "Not a fit". False when the user may not see the person."""
+    from modules.access import can_see_candidate
+    src = conn.execute('SELECT id, copied_from, designation, company, experience FROM candidates WHERE id=? AND owner_id=?',
+                       (cid, co)).fetchone()
+    if not src or not can_see_candidate(conn, cid):
+        return False
+    key = _person_key(src)
+    if verdict == 'clear':
+        conn.execute('DELETE FROM match_feedback WHERE company_id=? AND mandate_id=? AND person_key=?', (co, mid, key))
+        ra_suggest.decide(conn, co, mid, src, 'open')
+    else:
+        line = ' / '.join(x for x in [
+            ((src['designation'] or '') + (' at ' + src['company'] if src['company'] else '')).strip(),
+            ('%g yrs' % float(src['experience'])) if (src['experience'] or 0) else ''] if x)
+        conn.execute('''INSERT INTO match_feedback (company_id, mandate_id, person_key, candidate_id, verdict, reason,
+                            profile_line, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)
+                        ON CONFLICT(company_id, mandate_id, person_key) DO UPDATE SET verdict=excluded.verdict,
+                            reason=excluded.reason, candidate_id=excluded.candidate_id, profile_line=excluded.profile_line,
+                            created_by=excluded.created_by, created_at=excluded.created_at''',
+                     (co, mid, key, cid, 'no', reason, line[:200], int(real_user_id() or 0), ts()))
+        ra_suggest.decide(conn, co, mid, src, 'not_fit', reason)
+    conn.commit()
+    return True
+
+
 @bp.route('/mandate/<int:mid>/feedback', methods=['POST'])
 @login_required
 def mandate_feedback(mid):
     """{candidate_id, verdict: 'no' | 'clear', reason?}. 'no' hides the person
     from this job's matches and is shown to the AI check as a past decision."""
-    from modules.access import can_see_mandate, can_see_candidate
+    from modules.access import can_see_mandate
     co = _cid()
     d = request.get_json(silent=True) or {}
     try:
@@ -587,24 +616,8 @@ def mandate_feedback(mid):
         m = conn.execute('SELECT id FROM mandates WHERE id=? AND owner_id=?', (mid, co)).fetchone()
         if not m or not can_see_mandate(conn, mid, write=True):
             return _err('Not found', 404)
-        src = conn.execute('SELECT id, copied_from, designation, company, experience FROM candidates WHERE id=? AND owner_id=?',
-                           (cid, co)).fetchone()
-        if not src or not can_see_candidate(conn, cid):
+        if not _set_fit(conn, co, mid, cid, verdict, reason):
             return _err('Not found', 404)
-        key = _person_key(src)
-        if verdict == 'clear':
-            conn.execute('DELETE FROM match_feedback WHERE company_id=? AND mandate_id=? AND person_key=?', (co, mid, key))
-        else:
-            line = ' / '.join(x for x in [
-                ((src['designation'] or '') + (' at ' + src['company'] if src['company'] else '')).strip(),
-                ('%g yrs' % float(src['experience'])) if (src['experience'] or 0) else ''] if x)
-            conn.execute('''INSERT INTO match_feedback (company_id, mandate_id, person_key, candidate_id, verdict, reason,
-                                profile_line, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)
-                            ON CONFLICT(company_id, mandate_id, person_key) DO UPDATE SET verdict=excluded.verdict,
-                                reason=excluded.reason, candidate_id=excluded.candidate_id, profile_line=excluded.profile_line,
-                                created_by=excluded.created_by, created_at=excluded.created_at''',
-                         (co, mid, key, cid, 'no', reason, line[:200], int(real_user_id() or 0), ts()))
-        conn.commit()
         return jsonify({'ok': True, 'candidate_id': cid, 'verdict': verdict})
     finally:
         conn.close()
@@ -877,11 +890,52 @@ def load_src(conn, company_id, cid):
                         (cid, company_id)).fetchone()
 
 
+def _add_people(conn, co, m, ids, scores):
+    """Put people on the job `m` (a mandates row the user may write to)."""
+    from modules.access import can_see_candidate
+    core, mid = _core(), m['id']
+    central_mid = 0
+    try:
+        central_mid = int(core.get_or_create_central_mandate() or 0)
+    except Exception:
+        pass
+    in_keys, in_phones = _people_in_mandate(conn, mid, co)
+    job = (m['role'] or '') + (' (' + m['client'] + ')' if m['client'] else '')
+    results = []
+    for raw in ids[:MAX_ADD]:
+        try:
+            cid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        src = load_src(conn, co, cid)
+        if not src or not can_see_candidate(conn, cid):
+            results.append({'id': cid, 'status': 'not_found'})
+            continue
+        sc = scores.get(str(cid))
+        note = 'Added from Matching Candidates' + (f' ({sc}% match)' if sc not in (None, '') else '')
+        ra_why = next((x['reason'] for k, x in ra_suggest.marks(conn, co, mid).items() if k in (cid, _person_key(src))), '')
+        if ra_why:
+            note += '. RA suggested: ' + ra_why
+        how, new_id = place_in_job(conn, src, mid, note, central_mid, in_keys, in_phones)
+        if how == 'already':
+            results.append({'id': cid, 'status': 'already_in_job'})
+            continue
+        if ra_why:
+            ra_suggest.decide(conn, co, mid, src, 'added')
+        conn.commit()
+        try:
+            core.log_candidate_event(new_id, 'note', f'{note}: {job}')
+        except Exception:
+            pass
+        results.append({'id': cid, 'status': how, 'new_id': new_id})
+    added = sum(1 for r in results if r['status'] in ('copied', 'moved'))
+    return jsonify({'ok': True, 'added': added, 'results': results})
+
+
 @bp.route('/mandate/<int:mid>/add', methods=['POST'])
 @login_required
 def mandate_add(mid):
-    from modules.access import can_see_mandate, can_see_candidate
-    core = _core()
+    from modules.access import can_see_mandate
     co = _cid()
     d = request.get_json(silent=True) or {}
     ids = d.get('candidate_ids') or []
@@ -895,36 +949,38 @@ def mandate_add(mid):
             return _err('Not found', 404)
         if not can_see_mandate(conn, mid, write=True):
             return _err('Not found', 404)
-        central_mid = 0
-        try:
-            central_mid = int(core.get_or_create_central_mandate() or 0)
-        except Exception:
-            pass
-        in_keys, in_phones = _people_in_mandate(conn, mid, co)
-        job = (m['role'] or '') + (' (' + m['client'] + ')' if m['client'] else '')
-        results = []
-        for raw in ids[:MAX_ADD]:
-            try:
-                cid = int(raw)
-            except (TypeError, ValueError):
-                continue
-            src = load_src(conn, co, cid)
-            if not src or not can_see_candidate(conn, cid):
-                results.append({'id': cid, 'status': 'not_found'})
-                continue
-            sc = scores.get(str(cid))
-            note = 'Added from Matching Candidates' + (f' ({sc}% match)' if sc not in (None, '') else '')
-            how, new_id = place_in_job(conn, src, mid, note, central_mid, in_keys, in_phones)
-            if how == 'already':
-                results.append({'id': cid, 'status': 'already_in_job'})
-                continue
-            conn.commit()
-            try:
-                core.log_candidate_event(new_id, 'note', f'{note}: {job}')
-            except Exception:
-                pass
-            results.append({'id': cid, 'status': how, 'new_id': new_id})
-        added = sum(1 for r in results if r['status'] in ('copied', 'moved'))
-        return jsonify({'ok': True, 'added': added, 'results': results})
+        return _add_people(conn, co, m, ids, scores)
+    finally:
+        conn.close()
+
+
+@bp.route('/mandate/<int:mid>/suggestion/<int:sid>', methods=['POST'])
+@login_required
+def decide_suggestion(mid, sid):
+    """The recruiter answers one "RA suggested" mark of their own job:
+    {action: 'add' | 'not_fit' | 'undo', reason?, score?}.
+    It names the suggestion and not a person, so it works for people in the
+    Central Database too, and only for people RA suggested for this job."""
+    d = request.get_json(silent=True) or {}
+    act, co = d.get('action'), _cid()
+    if act not in ('add', 'not_fit', 'undo'):
+        return _err('action must be add, not_fit or undo')
+    from modules.access import can_see_mandate
+    conn = get_db()
+    try:
+        r = conn.execute('SELECT candidate_id FROM ra_suggestions WHERE id=? AND company_id=? AND mandate_id=? AND status=?',
+                         (sid, co, mid, 'not_fit' if act == 'undo' else 'open')).fetchone()
+        m = conn.execute('SELECT id, role, client, status FROM mandates WHERE id=? AND owner_id=?', (mid, co)).fetchone()
+        if not m or (m['status'] or '') == 'central' or not can_see_mandate(conn, mid, write=True):
+            return _err('Not found', 404)
+        if not r:
+            return _err('This suggestion was answered or taken back already. Reload the list.', 409)
+        cid = r['candidate_id']
+        if act == 'add':
+            return _add_people(conn, co, m, [cid], {str(cid): d.get('score')})
+        reason = re.sub(r'\s+', ' ', str(d.get('reason') or '')).strip()[:300]
+        if not _set_fit(conn, co, mid, cid, 'no' if act == 'not_fit' else 'clear', reason):
+            return _err('Not found', 404)
+        return jsonify({'ok': True, 'candidate_id': cid})
     finally:
         conn.close()
