@@ -101,6 +101,19 @@ def current_line(text):
     return ''
 
 
+def previous_only(text):
+    """True when the card shows an earlier job but no current one. current_line()
+    then returns that earlier job; the screening score still works with it."""
+    lines = [l.strip() for l in str(text or '').split('\n') if l.strip()]
+    if any(_LABEL_ONLY.match(l) or _CURRENT.match(l) for l in lines):
+        return False
+    at = next((i for i, l in enumerate(lines) if _PREVIOUS.match(l)), None)
+    if at is None:
+        return False
+    cur = current_line(text)
+    return not cur or cur not in lines[:at]
+
+
 # ── company / title matching ──────────────────────────────────────────────
 def phrase_in(text, phrase):
     """True when the text names this company ('Tata Power' matches 'Sr Engineer at
