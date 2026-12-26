@@ -25412,6 +25412,7 @@ async function _bdhDone(id, box){
 .mt-empty b{display:block;color:var(--navy);font-size:15px;margin-bottom:4px}
 .mt-note{font-size:11.5px;color:var(--muted);margin-top:10px;line-height:1.5}
 .mt-b.ok{background:#E6F6F1;color:#0F8A6B}
+.mt-ra{font-size:12.5px;margin-top:6px;padding:6px 10px;border-radius:8px;background:#E6F6F1;color:#134E4A;line-height:1.4;overflow-wrap:anywhere}
 .mt-b.warn{background:#FBEDE4;color:#B5703F}
 .mt-b.bad{background:#FDEEEE;color:#A32D2D}
 .mt-parts{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;margin-top:5px}
@@ -25539,6 +25540,7 @@ async function _bdhDone(id, box){
           + (typeof avatarHtml === 'function' ? avatarHtml(x.name, 34) : '')
           + '<div class="mt-main"><div class="mt-name" data-mt="open" data-id="' + x.id + '" data-mid="' + (x.current_mandate_id || '') + '" title="Open profile in a new tab">' + q(x.name) + '</div>'
           + '<div class="mt-meta">' + q(meta) + '</div>'
+          + (x.ra ? '<div class="mt-ra"><b>RA suggested:</b> ' + q(x.ra.reason) + '</div>' : '')
           + '<div class="mt-badges">' + whereBadge(x)
           + (x.resume_in_vector ? '<span class="mt-b cv" title="Resume text is part of this AI match">Resume in AI</span>' : '<span class="mt-b nocv" title="Matched on profile only (no readable resume in the vector)">Profile only</span>')
           + (x.also_in ? '<span class="mt-b">+' + x.also_in + ' more record' + (x.also_in > 1 ? 's' : '') + '</span>' : '') + fl + '</div>' + (x.why ? '<div class="mt-why" style="color:var(--muted)">Why: ' + q(x.why) + '</div>' : '') + ai + why + nf + '</div>'
@@ -25547,8 +25549,8 @@ async function _bdhDone(id, box){
           + (x.phone ? '<button class="btn btn-o" style="font-size:12px;padding:6px 9px" data-mt="call" data-phone="' + q(x.phone) + '" data-name="' + q(x.name) + '" title="Call on my phone">&#128222;</button>' : '')
           + (x.not_a_fit
               ? '<button class="btn btn-o" style="font-size:12px;padding:6px 9px" data-mt="fit-undo" data-id="' + x.id + '" title="Show this person in this job again">Undo</button>'
-              : '<button class="btn btn-o" style="font-size:12px;padding:6px 9px" data-mt="nofit" data-id="' + x.id + '" title="Not a fit for this job: hide them here and teach the AI check">&#10005;</button>')
-          + '<button class="btn btn-g" style="font-size:12px;padding:6px 11px" data-mt="add-one" data-id="' + x.id + '" title="' + (x.action === 'move' ? 'Move from Central DB' : 'Copy into this pipeline') + '">+ Add</button>'
+              : '<button class="btn btn-o" style="font-size:12px;padding:6px 9px" data-mt="nofit" data-id="' + x.id + '" title="Not a fit for this job: hide them here and teach the AI check">' + (x.ra ? 'Not a fit' : '&#10005;') + '</button>')
+          + '<button class="btn btn-g" style="font-size:12px;padding:6px 11px" data-mt="add-one" data-id="' + x.id + '" title="' + (x.action === 'move' ? 'Move from Central DB' : 'Copy into this pipeline') + '">' + (x.ra ? 'Add to job' : '+ Add') + '</button>'
           + '</div></div>';
       }).join('') + '</div>';
       if (r.more) html += '<div style="text-align:center;margin-top:12px"><button class="btn btn-o" data-mt="more" style="font-size:12px">Show more</button></div>';
@@ -25579,7 +25581,9 @@ async function _bdhDone(id, box){
       if (k === 'nofit' || k === 'fit-undo') {
         var reason = '';
         if (k === 'nofit') { reason = prompt('Why is this person not a fit for this job? (optional — the AI check learns from it)', ''); if (reason === null) return; }
-        var fr = await req('POST', '/match/mandate/' + m.id + '/feedback', {candidate_id: id, verdict: k === 'nofit' ? 'no' : 'clear', reason: reason});
+        var ra = ((st.data.results || []).filter(function(x){ return x.id === id; })[0] || {}).ra;
+        var fr = ra ? await req('POST', '/match/mandate/' + m.id + '/suggestion/' + ra.id, {action: k === 'nofit' ? 'not_fit' : 'undo', reason: reason})
+                    : await req('POST', '/match/mandate/' + m.id + '/feedback', {candidate_id: id, verdict: k === 'nofit' ? 'no' : 'clear', reason: reason});
         if (!fr || !fr.ok) { toast('ERR', esc((fr && fr.error) || 'Could not save')); return; }
         toast('OK', k === 'nofit' ? 'Hidden from this job' : 'Shown again');
         return renderMatchingCandidates(el);
@@ -25608,7 +25612,9 @@ async function _bdhDone(id, box){
     var copies = ids.filter(function(i){ return byId[i] && byId[i].where === 'active'; }).length;
     if (ids.length > 1 && !confirm('Add ' + ids.length + ' candidate' + (ids.length > 1 ? 's' : '') + ' to "' + (m.role || 'this job') + '" at Screening?'
         + (copies ? '\n\n' + copies + ' of them ' + (copies > 1 ? 'are' : 'is') + ' in another live job and will be COPIED (they stay there too).' : ''))) return;
-    var r = await req('POST', '/match/mandate/' + m.id + '/add', {candidate_ids: ids, scores: scores});
+    var ra = ids.length === 1 && byId[ids[0]] && byId[ids[0]].ra;
+    var r = ra ? await req('POST', '/match/mandate/' + m.id + '/suggestion/' + ra.id, {action: 'add', score: scores[ids[0]]})
+               : await req('POST', '/match/mandate/' + m.id + '/add', {candidate_ids: ids, scores: scores});
     if (!r || !r.ok) { toast('ERR', esc((r && r.error) || 'Could not add')); return; }
     var moved = r.results.filter(function(x){ return x.status === 'moved'; }).length;
     var copied = r.results.filter(function(x){ return x.status === 'copied'; }).length;

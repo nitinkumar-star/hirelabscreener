@@ -21,7 +21,7 @@ import json
 
 from flask import Blueprint
 
-from modules import match_rank as mr, match_text as mt, ra_coverage as cov, ra_people
+from modules import match_rank as mr, match_text as mt, ra_coverage as cov, ra_people, ra_suggest
 from modules.ra_notes import company_key, job
 from modules.ra_report import NO_COMPANY, SHORTLISTED, reached
 from modules.ra_search import RUN, _admin
@@ -350,5 +350,5 @@ def report_card(conn, co, mid):
     return {'new_companies': _new_companies(conn, co, mid), 'strings_run': run,
             'open_per_string': round(total('open') / float(run), 1) if run else None, 'new_per_string': round(total('new') / float(run), 1) if run else None,
             'shortlisted': sum(1 for _c, w in people if 'shortlisted' in w), 'selected': sum(1 for _c, w in people if 'selected' in w), 'linked_to_a_string': linked,
-            'strings': strings, 'corrections': [{'what': w, 'count': n} for w, n in fixes],
+            'suggestions': ra_suggest.counts(conn, co, mid), 'strings': strings, 'corrections': [{'what': w, 'count': n} for w, n in fixes],
             'note': 'Shortlisted and selected are exact for the job. Per string they are approximate: the ATS compares name and company with the people seen in that search.'}

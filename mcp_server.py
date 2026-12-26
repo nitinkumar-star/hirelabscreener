@@ -96,7 +96,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.11.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.12.0"}
 
 
 class ATSHTTPError(Exception):
@@ -756,6 +756,14 @@ def tool_ra_research_pack(mandate_id: int):
     return _ra("GET", f"/api/ra/mandate/{int(mandate_id)}/pack")
 
 
+def tool_ra_suggest_candidate(mandate_id: int, candidate_id: int, reason: str):
+    return _ra("POST", f"/api/ra/mandate/{int(mandate_id)}/suggestions", payload={"candidate_id": candidate_id, "reason": reason})
+
+
+def tool_ra_remove_suggestion(mandate_id: int, candidate_id: int):
+    return _ra("POST", f"/api/ra/mandate/{int(mandate_id)}/suggestions/remove", payload={"candidate_id": candidate_id})
+
+
 def tool_ra_string_results(string_id: int):
     return _ra("GET", f"/api/ra/strings/{int(string_id)}")
 
@@ -1290,6 +1298,27 @@ TOOLS = [
         "handler": tool_ra_research_pack,
         "annotations": {"title": "Read the Research Pack", "readOnlyHint": True},
         "inputSchema": {"type": "object", "properties": {"mandate_id": {"type": "integer"}}, "required": ["mandate_id"]},
+    },
+    {
+        "name": "ra_suggest_candidate",
+        "description": ("Research Agent: mark a person who is ALREADY in the ATS as 'RA suggested' for a mandate, with one line of reason (10 to 200 characters, "
+                        "from their profile, no phone or e-mail). The recruiter sees them first on Matching Candidates and chooses Add to job or Not a fit. This never "
+                        "adds anyone to the pipeline and changes no score. At most 10 wait per job. Refused for people who are on the job, marked Not a fit, or "
+                        "rejected by this client before. If the budget or city does not fit, say so in the reason. 'not_seen_by' names recruiters who cannot see "
+                        "the person: tell the admin. Company admins only. Source: POST /api/ra/mandate/<id>/suggestions."),
+        "handler": tool_ra_suggest_candidate, "write": True,
+        "annotations": {"title": "Suggest a person for a job", "readOnlyHint": False, "destructiveHint": False},
+        "inputSchema": {"type": "object", "properties": {"mandate_id": {"type": "integer"}, "candidate_id": {"type": "integer"}, "reason": {"type": "string"}},
+                        "required": ["mandate_id", "candidate_id", "reason"]},
+    },
+    {
+        "name": "ra_remove_suggestion",
+        "description": ("Research Agent: take back an open 'RA suggested' mark. The person stays in the ATS and the mark stays in the history of the RA tab. "
+                        "To see the marks of a job, read /api/ra/mandate/<id>/suggestions with ats_read. Company admins only. "
+                        "Source: POST /api/ra/mandate/<id>/suggestions/remove."),
+        "handler": tool_ra_remove_suggestion, "write": True,
+        "annotations": {"title": "Take back a suggestion", "readOnlyHint": False, "destructiveHint": False},
+        "inputSchema": {"type": "object", "properties": {"mandate_id": {"type": "integer"}, "candidate_id": {"type": "integer"}}, "required": ["mandate_id", "candidate_id"]},
     },
     {
         "name": "ra_create_string",
