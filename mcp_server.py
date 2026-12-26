@@ -96,7 +96,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.9.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.10.0"}
 
 
 class ATSHTTPError(Exception):
@@ -747,6 +747,11 @@ def tool_ra_update_coverage(items: list, mandate_id: int = 0, family: str = ""):
     return _ra("POST", "/api/ra/coverage", payload={"items": items, "mandate_id": mandate_id, "family": family})
 
 
+def tool_ra_client_report(mandate_id: int, date_from: str = "", date_to: str = ""):
+    p = {"from": date_from, "to": date_to}
+    return _ra("GET", f"/api/ra/mandate/{int(mandate_id)}/client-report", params={k: v for k, v in p.items() if v})
+
+
 def tool_ra_string_results(string_id: int):
     return _ra("GET", f"/api/ra/strings/{int(string_id)}")
 
@@ -1258,6 +1263,18 @@ TOOLS = [
                 "name": {"type": "string"}, "note": {"type": "string"},
                 "string": {"type": "string", "description": "Number of a string that was run and really covers this item, such as LVS-007."}}, "required": ["kind", "name"]}}},
             "required": ["items"]},
+    },
+    {
+        "name": "ra_client_report",
+        "description": ("Research Agent: numbers for the client effort report of a mandate. 'report' is what the client may see; 'for_admin' holds "
+                        "warnings and is for the admin only. A number that is missing is not known: say so, never estimate it. Never add search strings, "
+                        "rules, notes, budget or names, and never send it to the client. The admin opens the page to print in the ATS: RA tab, Client report. "
+                        "Company admins only. Source: GET /api/ra/mandate/<id>/client-report."),
+        "handler": tool_ra_client_report,
+        "annotations": {"title": "Numbers for the client report", "readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {
+            "mandate_id": {"type": "integer"}, "date_from": {"type": "string", "description": "YYYY-MM-DD. Default: the first activity on the job."},
+            "date_to": {"type": "string", "description": "YYYY-MM-DD. Default: today."}}, "required": ["mandate_id"]},
     },
     {
         "name": "ra_create_string",

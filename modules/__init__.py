@@ -34,6 +34,7 @@ _MODULE_NAMES = [
     'ra_notes',        # Research Agent: research note and next action of a job
     'ra_coverage',     # Research Agent: coverage sheet of a family (tried / not tried)
     'ra_desk',         # Research Agent: RA tab and RA Desk
+    'ra_report',       # Research Agent: client effort report (one page, numbers only)
     'mail_guard',      # per-job switch: automated e-mails OFF for that job's candidates
     'user_templates',  # per-recruiter email / WhatsApp templates
     'call_intel',      # saved call analyses (report + recording)
