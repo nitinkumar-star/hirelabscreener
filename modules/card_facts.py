@@ -125,13 +125,17 @@ def _names(lst):
     return [str(x).strip() for x in (lst or []) if str(x or '').strip()]
 
 
-def company_class(text, companies):
+def company_class(text, companies, last_job_is_past=False):
     """('target'|'ok'|'avoid'|'avoid_past'|'', matched_name).
     Avoid counts only when it is the CURRENT employer; a past stint at an
-    avoided company is reported as 'avoid_past' (a flag, not a reject)."""
+    avoided company is reported as 'avoid_past' (a flag, not a reject).
+    last_job_is_past: a card with only an earlier job has no current employer.
+    The screening does not use this yet; /api/sa/score-effect counts what it would change."""
     companies = mt.resolve_companies(companies)
     cur = current_line(text)
     scope = cur or str(text or '')
+    if last_job_is_past and previous_only(text):
+        cur, scope = 'none', ''
     for c in _names(companies.get('avoid')):
         if phrase_in(scope, c):
             return 'avoid', c
@@ -203,6 +207,7 @@ def facts_line(f):
 # AI part (70): role_fit 0-4 x7, domain_fit 0-4 x6, core_fit 0-3 x6
 # Code part (30): company 12, experience 8, CTC 5, location 5
 OPEN_AT, MAYBE_AT = 68, 45
+COMPANY_POINTS = {'target': 12, 'ok': 7, 'avoid_past': 3, 'avoid': 0, '': 4}
 
 
 def _clip(v, lo, hi):
@@ -234,7 +239,7 @@ def combine(ai, facts, limits, budget_relaxed=False, over_ok=1.1):
 
     # company
     cc = facts.get('company') or ''
-    comp_pts = {'target': 12, 'ok': 7, 'avoid_past': 3, 'avoid': 0}.get(cc, 4)
+    comp_pts = COMPANY_POINTS.get(cc, 4)
     # experience
     exp, emin, emax = facts.get('exp'), limits.get('exp_min'), limits.get('exp_max')
     exp_pts, exp_note = 4, ''
