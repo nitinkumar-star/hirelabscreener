@@ -84,7 +84,7 @@ _LABELS = [
 _LABEL_RX = [(k, re.compile(r'^\s*(?:%s)(?![A-Za-z])\s*(?::|-|\u2013)?\s*(.*)$' % rx, re.I)) for k, rx in _LABELS]
 _NOISE = re.compile(r'^(save|saved|view|view phone|call|download|shortlist|comment|similar profiles?|'
                     r'verified|premium|active|new|\d+\s*(?:d|days?|hrs?|h)\s*ago|modified.*|active.*ago|'
-                    r'select|add to|send (?:mail|nvite|invite)|message)$', re.I)
+                    r'select|add to|send (?:mail|nvite|invite)|message|ai_text|hidden gem|trending|actively applying)$', re.I)
 _MONEY = re.compile(r'(?:₹|rs\.?|inr)?\s*\d{1,3}(?:\.\d{1,2})?\s*(?:lacs?|lakhs?|lpa|crores?|cr)\b|not\s+disclosed', re.I)
 _EXP = re.compile(r'(?<![\d.])\d{1,2}(?:\.\d{1,2})?\s*(?:y|yrs?|years?)\b(?:\s*\d{1,2}\s*(?:m|mos?|months?)\b)?', re.I)
 _EXPECTS = re.compile(r'expect(?:s|ed|ing)?\s*:?\s*((?:₹|rs\.?|inr)?\s*\d{1,3}(?:\.\d{1,2})?\s*(?:lacs?|lakhs?|lpa|crores?|cr))', re.I)
@@ -170,7 +170,8 @@ def card_fields(text, name=''):
             unlabelled.append(l)
     # current / previous role
     cur = vals.get('current') or ''
-    if not cur:
+    f['previous_only'] = not cur and cf.previous_only(t)
+    if not cur and not f['previous_only']:
         cur = cf.current_line(t)
         cur = re.sub(r'^\s*(?:current(?:ly)?|curr\.?|present)\s*[:\-]?\s*', '', cur, flags=re.I)
     f['current_title'], f['current_company'] = _title_company(cur)
@@ -253,7 +254,7 @@ def build_row(conn, n, card, result):
             'ctc': facts.get('ctc') if facts.get('ctc') is not None else fields['ctc'],
             'expected_ctc': fields['expected_ctc'], 'notice': facts.get('notice', fields['notice']),
             'location': fields['location'], 'current_title': fields['current_title'],
-            'current_company': fields['current_company'] or facts.get('company_name') or '',
+            'current_company': fields['current_company'] or ('' if fields['previous_only'] else facts.get('company_name') or ''),
             'company_class': facts.get('company') or '',
             'previous': fields['previous'], 'education': fields['education'],
             'preferred_locations': fields['preferred_locations'], 'key_skills': fields['key_skills'],

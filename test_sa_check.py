@@ -138,6 +138,29 @@ def test_warning_when_cards_of_the_page_are_missing(srv):
     assert 'About 3 cards' in w and '2 cards were screened but could not be saved' in w
 
 
+REAL = 'Asha Rao\n%s\n4y 0m\n₹ 9 Lacs\nPune\n%s\nSales Manager at Demo Switchgear Pvt Ltd\nEducation\nB.Tech\nKey skills\nMCCB'
+
+
+def test_a_page_label_is_not_a_city_and_an_earlier_job_is_not_the_current_one(srv):
+    from modules import card_facts as cf, ra_people, screen_page
+    breakdown(srv, target=['Demo Switchgear'])
+    old = {'name': 'Asha Rao', 'card': REAL % ('ai_text\nHidden gem', 'Previous')}
+    p = ra_people.person_of(old)
+    assert (p['location'], p['company'], p['no_current_job']) == ('Pune', 'Demo Switchgear Pvt Ltd', True)      # still recognised by the last employer
+    f = screen_page.card_fields(old['card'], 'Asha Rao')
+    assert (f['current_company'], f['previous']) == ('', 'Sales Manager at Demo Switchgear Pvt Ltd')
+    assert not cf.previous_only(REAL % ('', 'Current')) and not cf.previous_only('Asha Rao\nSales Manager at ABB\nPrevious: Engineer at Havells')
+    assert cf.previous_only('Asha Rao\nPrevious: Engineer at Havells') and not cf.previous_only('Asha Rao\nSales Manager at ABB')
+    gid = screen(srv, [(old['card'], 'skip', 20), (card('Dev Pillai', 'Demo Switchgear'), 'skip', 20)])
+    x = {c['name']: c for c in lst(srv, gid)['cards']}
+    assert x['Dev Pillai']['why'] == ['Skip, but works at a target company now'] and x['Asha Rao']['why'] == ['random Skip']
+    a = x['Asha Rao']
+    assert (a['city'], a['company'], a['title'], a['no_current_job']) == ('Pune', '', '', 'Last job: Sales Manager at Demo Switchgear Pvt Ltd')
+    q(srv, "UPDATE ra_people SET location='ai_text' WHERE name='Asha Rao'")                       # saved by the earlier version
+    c = srv.get_db(); ra_people.fix_cities(c); c.close()
+    assert q(srv, "SELECT location FROM ra_people WHERE name='Asha Rao'")[0][0] == 'Pune'
+
+
 # ── checks and the admin's yes ────────────────────────────────────────────
 def save(srv, gid, *items, **kw):
     return cl(srv).post(url(gid, 'checks'), json=dict({'items': [dict(zip(('n', 'opinion', 'reason'), i)) for i in items], 'via': 'claude'}, **kw))

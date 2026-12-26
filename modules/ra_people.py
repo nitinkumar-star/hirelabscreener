@@ -69,6 +69,26 @@ def migrate(conn):
     ):
         conn.execute(sql)
     conn.commit()
+    try:
+        fix_cities(conn)
+    except Exception as e:                             # only the shown city: never stop the start
+        conn.rollback()
+        print('[ra-people] cities not corrected: %s' % e)
+
+
+def fix_cities(conn):
+    """Earlier versions saved a Naukri page label ("ai_text") as the city. Read it again from the last card."""
+    bad = "p.location IN ('ai_text','Hidden gem','Trending','Actively applying')"
+    runs = {}
+    for r in conn.execute('SELECT p.id, (SELECT s.run_id*1000+s.card_no FROM ra_sightings s WHERE s.person_id=p.id ORDER BY s.run_id DESC, s.card_no DESC LIMIT 1) AS at '
+                          'FROM ra_people p WHERE ' + bad).fetchall():
+        runs.setdefault((r['at'] or 0) // 1000, []).append((r['id'], (r['at'] or 0) % 1000))
+    for rid, people in runs.items():                   # one batch in memory at a time, one short write each
+        row = conn.execute('SELECT cards FROM ext_screen_runs WHERE id=?', (rid,)).fetchone()
+        cards = json.loads(row['cards'] or '[]') if row else []
+        conn.executemany('UPDATE ra_people SET location=? WHERE id=?',
+                         [(person_of(cards[n])['location'] if n < len(cards) else '', pid) for pid, n in people])
+        conn.commit()
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -82,12 +102,14 @@ def person_of(card):
     f = card_fields(text, card.get('name'))
     facts = card.get('facts') or {}
     clean = lambda v, n: ns.redact(' '.join(str(v or '').split()))[:n]
-    prev = f['previous']
-    prev = _title_company(prev)[1] or prev
+    p_title, p_company = _title_company(f['previous'])
+    prev = p_company or f['previous']
+    if f['previous_only']:                             # no current job on the card: the last known one describes the person
+        f['current_title'], f['current_company'] = p_title, p_company
     name = clean(f['name'], 80)
     exp = facts.get('exp') if facts.get('exp') is not None else f['experience']
     return {'name': name, 'name_key': ns.norm_name(name), 'company': clean(f['current_company'] or facts.get('company_name'), 100),
-            'title': clean(f['current_title'], 100), 'previous_company': clean(prev, 100), 'location': clean(f['location'], 80),
+            'title': clean(f['current_title'], 100), 'no_current_job': f['previous_only'], 'previous_company': clean(prev, 100), 'location': clean(f['location'], 80),
             'experience': float(exp) if isinstance(exp, (int, float)) else None,
             'key_skills': clean(', '.join(f['key_skills']), 300),
             'card_hash': hashlib.sha1(' '.join(text.lower().split()).encode('utf-8')).hexdigest() if text else ''}

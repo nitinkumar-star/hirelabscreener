@@ -68,3 +68,8 @@ Revert the merge commit on GitHub. The new tables stay and are not used. Decisio
 - Not tested with live data, the real Claude connector or a real Naukri page.
 - The warning about missing cards works only for pages screened with **Screen Naukri Page** after this deploy. The extension does not report how many cards the page had, so there it says "not known".
 - Function and product tags, the talent map and lessons are Waves 2 and 3.
+
+## Corrected after the first live check
+- Some cards showed the city "ai_text", a label of the Naukri page. The city is now read correctly, and people saved earlier are corrected once at the start.
+- A card that shows only an earlier job no longer counts as "works at a target company now". It says "no current job shown", with the last job. The Screen Naukri Page also leaves the current company empty for such a card.
+- **Not changed:** the screening AI's score still treats that earlier job as the current one (`company_class` in `card_facts.py`). Changing it changes verdicts, so it needs its own decision.

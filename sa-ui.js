@@ -13,6 +13,7 @@
   function tag(t, cls) { return '<span class="ra-tag' + (cls ? ' ' + cls : '') + '">' + t + '</span>'; }
   function person(x) {
     return '<b>' + h(x.name) + '</b>' + (x.title || x.company ? ', ' + h([x.title, x.company].filter(Boolean).join(' at ')) : '')
+      + (x.no_current_job ? ', no current job shown (' + h(x.no_current_job) + ')' : '')
       + (x.experience ? ', ' + h(x.experience) + ' yrs' : '') + (x.city ? ', ' + h(x.city) : '');
   }
   function verdict(x) { return tag('AI: ' + OPEN[x.verdict] + (x.score == null ? '' : ' ' + x.score)); }

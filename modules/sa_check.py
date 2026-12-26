@@ -141,7 +141,7 @@ class Screening:
             for i, c in enumerate(json.loads(r['cards'] or '[]')):
                 n += 1
                 text = c.get('card') or ''
-                cur = cf.current_line(text)
+                cur = cf.current_line(text) and not cf.previous_only(text)
                 v = c.get('verdict') if c.get('verdict') in ('open', 'maybe', 'skip') else 'unknown'
                 pid = who.get((r['id'], i)) or -n                      # -n: this card could not be saved as a person
                 people[pid] = {'pid': pid, 'n': n, 'run': r['id'], 'no': i, 'name': redact(' '.join(str(c.get('name') or '').split()))[:80], 'verdict': v, 'score': c.get('score'),
@@ -242,7 +242,9 @@ def _facts(sc, p, card):
     """What the card shows, short."""
     who = ra_people.person_of(card)
     f = card.get('facts') or {}
-    return {'n': p['n'], 'name': p['name'], 'title': who['title'], 'company': who['company'], 'previous_company': who['previous_company'],
+    old = who['no_current_job']
+    return {'n': p['n'], 'name': p['name'], 'title': '' if old else who['title'], 'company': '' if old else who['company'],
+            'no_current_job': ('Last job: ' + ' at '.join(x for x in (who['title'], who['company']) if x)) if old else '', 'previous_company': who['previous_company'],
             'experience': who['experience'], 'ctc': f.get('ctc') if f.get('ctc') is not None else cf.parse_ctc(card.get('card')), 'city': who['location'],
             'verdict': p['verdict'], 'score': p['score'], 'ai_reason': re.sub(r'^⚠ Already in HireLab.*?\. (?=\S)', '', p['reason'])[:200]}
 
@@ -442,7 +444,7 @@ def _cv_list(conn, co, sc):
         c = cards[p['n']]
         f = _facts(sc, p, c)
         how = 'added to the ATS' if p['pid'] in added else 'downloaded' if card_hash(c.get('name'), (c.get('card') or '')[:MAX_TEXT]) in down else 'marked by you' if r['opened_at'] else ''
-        out.append(dict({k: f[k] for k in ('n', 'name', 'title', 'company', 'experience', 'city', 'verdict', 'score')}, position=r['position'], reason=r['reason'],
+        out.append(dict({k: f[k] for k in ('n', 'name', 'title', 'company', 'no_current_job', 'experience', 'city', 'verdict', 'score')}, position=r['position'], reason=r['reason'],
                         opened=how, in_ats=ats.get(p['n'])))
     return out
 
@@ -605,7 +607,7 @@ def for_mandate(conn, co, mid):
         if c['opinion'] == 'wrong_skip' and pid in sc.people:
             p = sc.people[pid]
             f = _facts(sc, p, sc.card(p))
-            wrong.append(dict({k: f[k] for k in ('n', 'name', 'title', 'company', 'experience', 'ctc', 'city', 'verdict', 'score', 'ai_reason')}, reason=c['reason'], decision=c['decision'],
+            wrong.append(dict({k: f[k] for k in ('n', 'name', 'title', 'company', 'no_current_job', 'experience', 'ctc', 'city', 'verdict', 'score', 'ai_reason')}, reason=c['reason'], decision=c['decision'],
                               decided_at=c['decided_at'], decided_words=c['decided_words'], decided_via=c['decided_via'], in_ats=ats.get(p['n'])))
     wrong.sort(key=lambda x: (x['decision'] != '', -(x['score'] or 0)))
     tally = {o: sum(1 for c in sc.checks.values() if c['opinion'] == o) for o in OPINIONS}
