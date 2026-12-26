@@ -96,7 +96,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.8.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.9.0"}
 
 
 class ATSHTTPError(Exception):
@@ -723,6 +723,30 @@ def tool_ra_suggest_rule(text: str, reason: str, level: str = "", mandate_id: in
         "text": text, "reason": reason, "level": level, "mandate_id": mandate_id, "replaces": replaces_id})
 
 
+def tool_ra_read_note(mandate_id: int):
+    out = _ra("GET", f"/api/ra/mandate/{int(mandate_id)}/note")
+    out["next_action"] = (_ra("GET", f"/api/ra/mandate/{int(mandate_id)}/overview").get("next_actions") or [None])[0]
+    out["versions"] = (out.get("versions") or [])[:5]
+    return out
+
+
+def tool_ra_save_note(mandate_id: int, note: dict, based_on: int = None):
+    return _ra("POST", f"/api/ra/mandate/{int(mandate_id)}/note", payload={"note": note, "based_on": based_on})
+
+
+def tool_ra_set_next_action(mandate_id: int, text: str):
+    return _ra("POST", f"/api/ra/mandate/{int(mandate_id)}/next", payload={"text": text})
+
+
+def tool_ra_read_coverage(mandate_id: int = 0, family: str = "", kind: str = "", not_tried_only: bool = False, limit: int = 100, offset: int = 0):
+    p = {"mandate_id": mandate_id, "family": family, "kind": kind, "open": 1 if not_tried_only else 0, "limit": limit, "offset": offset}
+    return _ra("GET", "/api/ra/coverage", params={k: v for k, v in p.items() if v})
+
+
+def tool_ra_update_coverage(items: list, mandate_id: int = 0, family: str = ""):
+    return _ra("POST", "/api/ra/coverage", payload={"items": items, "mandate_id": mandate_id, "family": family})
+
+
 def tool_ra_string_results(string_id: int):
     return _ra("GET", f"/api/ra/strings/{int(string_id)}")
 
@@ -1156,7 +1180,7 @@ TOOLS = [
     {
         "name": "ra_suggest_rule",
         "description": ("Research Agent: SUGGEST a new screening rule, or a new wording for an existing one (replaces_id). It is not used until "
-                        "a company admin approves it on the ATS screen; you cannot approve it, so tell the user it waits in Job Breakdown, "
+                        "a company admin approves it on the ATS screen; you cannot approve it, so tell the user it waits in RA Desk or in the RA tab of the job, "
                         "Screening rules. One idea per rule, at most 240 characters, checkable from a Naukri card. "
                         "Company admins only. Source: POST /api/ra/rules/suggest."),
         "handler": tool_ra_suggest_rule, "write": True,
@@ -1167,6 +1191,73 @@ TOOLS = [
             "level": {"type": "string", "enum": ["position", "family", "all"], "description": "Needed for a new rule."},
             "mandate_id": {"type": "integer", "description": "Needed for a new position or family rule. The job's family is used."},
             "replaces_id": {"type": "integer", "description": "Id of the rule to reword."}}, "required": ["text", "reason"]},
+    },
+    {
+        "name": "ra_read_note",
+        "description": ("Research Agent: read the research note of a mandate: the approved note, the waiting draft, the last versions and the "
+                        "next action. Read it before you research a position again. Company admins only. Source: GET /api/ra/mandate/<id>/note."),
+        "handler": tool_ra_read_note,
+        "annotations": {"title": "Read a research note", "readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {"mandate_id": {"type": "integer"}}, "required": ["mandate_id"]},
+    },
+    {
+        "name": "ra_save_note",
+        "description": ("Research Agent: save the research note of a mandate as a DRAFT (a new version). Fields you leave out keep their text; a field "
+                        "you send replaces that whole field, so send complete lists. You cannot approve it: the admin does that on the ATS screen, in "
+                        "RA Desk or the RA tab of the job. Give a proof for every company and never invent one. No names, phones or e-mails of candidates. "
+                        "Company admins only. Source: POST /api/ra/mandate/<id>/note."),
+        "handler": tool_ra_save_note, "write": True,
+        "annotations": {"title": "Save a research note draft", "readOnlyHint": False, "destructiveHint": False},
+        "inputSchema": {"type": "object", "properties": {
+            "mandate_id": {"type": "integer"},
+            "based_on": {"type": "integer", "description": "Version you read (the draft's, else the approved one's; 0 for none). Refused if there is a newer one."},
+            "note": {"type": "object", "properties": {
+                "understanding": {"type": "string", "description": "Job understanding, at most 4000 characters."},
+                "answers": {"type": "array", "items": {"type": "object", "properties": {"question": {"type": "string"}, "answer": {"type": "string"}}},
+                            "description": "Answers the admin really gave."},
+                "companies": {"type": "object", "description": "A company stands in one list only. A list you leave out stays as it was.",
+                              "properties": {g: {"type": "array", "items": {"type": "object", "properties": {
+                                  "name": {"type": "string"}, "proof": {"type": "string", "description": "Why, and the source."}}, "required": ["name"]}}
+                                  for g in ("target", "acceptable", "avoid", "doubtful")}},
+                "titles": {"type": "array", "items": {"type": "string"}},
+                "keywords": {"type": "array", "items": {"type": "string"}},
+                "worked": {"type": "string"}, "not_worked": {"type": "string"}}}},
+            "required": ["mandate_id", "note"]},
+    },
+    {
+        "name": "ra_set_next_action",
+        "description": ("Research Agent: write the next action of a mandate, for example what is waiting for the admin. It is only a status text and "
+                        "approves nothing. Earlier texts are kept. Company admins only. Source: POST /api/ra/mandate/<id>/next."),
+        "handler": tool_ra_set_next_action, "write": True,
+        "annotations": {"title": "Write the next action", "readOnlyHint": False, "destructiveHint": False},
+        "inputSchema": {"type": "object", "properties": {"mandate_id": {"type": "integer"}, "text": {"type": "string"}}, "required": ["mandate_id", "text"]},
+    },
+    {
+        "name": "ra_read_coverage",
+        "description": ("Research Agent: coverage sheet of a family: companies, titles, products, cities, past employers and wide searches, each tried or "
+                        "not tried, with the strings. It lists what was thought of, so never call a market finished. Give mandate_id or family. "
+                        "Company admins only. Source: GET /api/ra/coverage."),
+        "handler": tool_ra_read_coverage,
+        "annotations": {"title": "Read a coverage sheet", "readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {
+            "mandate_id": {"type": "integer"}, "family": {"type": "string", "description": "Such as LV Sales or LVS."},
+            "kind": {"type": "string", "enum": ["company", "title", "product", "city", "past_employer", "wide"]},
+            "not_tried_only": {"type": "boolean"}, "limit": {"type": "integer", "default": 100}, "offset": {"type": "integer"}}},
+    },
+    {
+        "name": "ra_update_coverage",
+        "description": ("Research Agent: add items to a family's coverage sheet, or link a search string to an item. You cannot mark an item as tried "
+                        "yourself: it is tried when a string that was run on Naukri contains it or is linked to it. Link past employers and wide searches "
+                        "by hand. Company admins only. Source: POST /api/ra/coverage."),
+        "handler": tool_ra_update_coverage, "write": True,
+        "annotations": {"title": "Update a coverage sheet", "readOnlyHint": False, "destructiveHint": False},
+        "inputSchema": {"type": "object", "properties": {
+            "mandate_id": {"type": "integer", "description": "Uses the job's family."}, "family": {"type": "string"},
+            "items": {"type": "array", "maxItems": 200, "items": {"type": "object", "properties": {
+                "kind": {"type": "string", "enum": ["company", "title", "product", "city", "past_employer", "wide"]},
+                "name": {"type": "string"}, "note": {"type": "string"},
+                "string": {"type": "string", "description": "Number of a string that was run and really covers this item, such as LVS-007."}}, "required": ["kind", "name"]}}},
+            "required": ["items"]},
     },
     {
         "name": "ra_create_string",

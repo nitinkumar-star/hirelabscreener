@@ -42,7 +42,7 @@ bp = Blueprint('ra_search', __name__, url_prefix='/api/ra')
 pages = Blueprint('ra_search_ui', __name__)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-STATUSES = ('Draft', 'Approved', 'Searched', 'Screened')
+STATUSES = ('Draft', 'Rejected', 'Approved', 'Searched', 'Screened')
 RUN = ('Searched', 'Screened')
 MAX_TEXT = 6000
 EDITABLE = ('text', 'filters', 'angle', 'reason')
@@ -360,7 +360,8 @@ def edit(conn, co, sid):
     _lock(conn)
     s = _string(conn, co, sid)
     if s['status'] != 'Draft':
-        raise Bad('%s is approved, so its text cannot change. Make a correction: a new string that replaces it.' % s['number'], 409)
+        raise Bad('%s is %s, so its text cannot change. Make a correction: a new string that replaces it.'
+                  % (s['number'], 'rejected' if s['status'] == 'Rejected' else 'approved'), 409)
     new = {k: _txt(d[k], {'text': MAX_TEXT + 1, 'filters': 3000, 'angle': 300, 'reason': 1000}[k]) for k in EDITABLE if k in d}
     new = {k: v for k, v in new.items() if v != s[k]}
     if 'text' in new:
@@ -399,6 +400,23 @@ def approve(conn, co, sid):
     return {'string': public(conn, co, [_string(conn, co, sid)])[0]}
 
 
+@bp.route('/strings/<int:sid>/reject', methods=['POST'])
+@_admin
+def reject(conn, co, sid):
+    """A draft the admin does not want. It stays in the history with its number."""
+    d = _body()
+    if _via(d) == 'claude':
+        raise Bad('Only the admin can reject a string, on the ATS screen.', 403)
+    _lock(conn)
+    s = _string(conn, co, sid)
+    if s['status'] != 'Draft':
+        raise Bad('%s is already %s.' % (s['number'], s['status'].lower()), 409)
+    conn.execute("UPDATE ra_strings SET status='Rejected' WHERE id=?", (sid,))
+    _event(conn, sid, 'rejected', via=_via(d))
+    conn.commit()
+    return {'string': public(conn, co, [_string(conn, co, sid)])[0]}
+
+
 @bp.route('/strings/<int:sid>/searched', methods=['POST'])
 @_admin
 def searched(conn, co, sid):
@@ -412,7 +430,7 @@ def searched(conn, co, sid):
             raise Bad('total_results must be a number, as Naukri shows it.')
     _lock(conn)
     s = _string(conn, co, sid)
-    if s['status'] == 'Draft':
+    if s['status'] in ('Draft', 'Rejected'):
         raise Bad('%s is not approved yet.' % s['number'], 409)
     conn.execute("UPDATE ra_strings SET status=CASE WHEN status='Approved' THEN 'Searched' ELSE status END, searched_by=?, searched_at=?, "
                  'total_results=COALESCE(?,total_results), active_at=?, active_seq=? WHERE id=?',
@@ -434,7 +452,7 @@ def for_mandate(conn, co, mid):
     a = active(conn, co, mid)
     return {'strings': public(conn, co, rows), 'active': a['number'] if a else '',
             'total': conn.execute('SELECT COUNT(*) FROM ra_strings WHERE company_id=? AND mandate_id=?', (co, mid)).fetchone()[0],
-            'choices': [dict(r) for r in conn.execute("SELECT id, number FROM ra_strings WHERE company_id=? AND mandate_id=? AND status<>'Draft' "
+            'choices': [dict(r) for r in conn.execute("SELECT id, number FROM ra_strings WHERE company_id=? AND mandate_id=? AND status IN ('Approved','Searched','Screened') "
                                                       'ORDER BY id DESC LIMIT 200', (co, mid))],
             'analyses': _analyses(conn, co, 'mandate_id=?', [mid], 10),
             'families': [r['name'] for r in conn.execute('SELECT name FROM ra_families WHERE company_id=? ORDER BY name', (co,))],
@@ -457,7 +475,7 @@ def link(conn, co, gid):
         s = _string(conn, co, sid)
         if s['mandate_id'] != r['mandate_id']:
             raise Bad('%s belongs to another mandate.' % s['number'])
-        if s['status'] == 'Draft':
+        if s['status'] in ('Draft', 'Rejected'):
             raise Bad('%s is not approved yet.' % s['number'], 409)
     was = r['string_id'] or 0
     if was != sid:

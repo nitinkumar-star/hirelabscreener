@@ -158,7 +158,7 @@
     }
     var hs = el('screen-history'), x = j.history;
     if (hs) hs.textContent = !x ? '' : (x.string ? 'Search ' + x.string : 'String not recorded'
-      + (x.waiting ? ' (' + x.waiting + ' is approved but not marked as searched)' : '') + '. Link it in Job Breakdown, Search history')
+      + (x.waiting ? ' (' + x.waiting + ' is approved but not marked as searched)' : '') + '. Link it in the RA tab, Search history')
       + '. New ' + x.new + ', seen before ' + x.repeat + (x.seen_on_another_job ? ' (' + x.seen_on_another_job + ' only on another job)' : '')
       + ', possibly the same ' + x.possible + '.';
     var w = el('screen-warnings');

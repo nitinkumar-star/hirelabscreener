@@ -31,6 +31,9 @@ _MODULE_NAMES = [
     'screen_runs',     # Naukri Screener analyses kept for export / checking with Claude
     'ra_search',       # Research Agent: search history (numbered Naukri strings, results, new / repeat people)
     'ra_rules',        # Research Agent: rule book (all positions, family, position) the screening AI reads
+    'ra_notes',        # Research Agent: research note and next action of a job
+    'ra_coverage',     # Research Agent: coverage sheet of a family (tried / not tried)
+    'ra_desk',         # Research Agent: RA tab and RA Desk
     'mail_guard',      # per-job switch: automated e-mails OFF for that job's candidates
     'user_templates',  # per-recruiter email / WhatsApp templates
     'call_intel',      # saved call analyses (report + recording)
