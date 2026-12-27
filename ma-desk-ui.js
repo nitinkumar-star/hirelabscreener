@@ -1,10 +1,10 @@
 /*
  * MA Desk (Memory Agent). Company admins only; a team member who makes joining calls sees only their calls here. Look and helpers: ra-ui.js.
- * Server: modules/ma_points.py, ma_limits.py, ma_joining.py, ma_money.py, ma_client_report.py. Sidebar: MA Desk (#ma).
+ * Server: modules/ma_points.py, ma_limits.py, ma_joining.py, ma_money.py, ma_client_report.py, ma_missing.py. Sidebar: MA Desk (#ma).
  */
 (function () {
   'use strict';
-  var h, when, VIEWS = [['waiting', 'Waiting'], ['todo', 'To do'], ['changed', 'What was changed'], ['closed', 'Closed'], ['joining', 'Joining'], ['money', 'Money'], ['clients', 'Clients'], ['limits', 'Client limits']];
+  var h, when, VIEWS = [['waiting', 'Waiting'], ['todo', 'To do'], ['changed', 'What was changed'], ['closed', 'Closed'], ['joining', 'Joining'], ['money', 'Money'], ['clients', 'Clients'], ['limits', 'Client limits'], ['missing', 'Missing data'], ['card', 'MA report']];
   var CHANGE = { stage: 'Stage', interview: 'Interview', interview_result: 'Interview result', job_status: 'Job', joining_date: 'Joining date', client_limit: 'Client limit' };
   function tag(t, cls) { return '<span class="ra-tag' + (cls ? ' ' + cls : '') + '">' + h(t) + '</span>'; }
   function btn(k, t, main) { return '<button class="btn ' + (main ? 'btn-g' : 'btn-o') + '" data-m="' + k + '">' + t + '</button>'; }
@@ -244,6 +244,11 @@
     return '<div class="ra-sec">' + title + (total ? ' (' + total + ')' : '') + '</div>' + (list.map(function (x) { return '<div class="ra-res" style="overflow-wrap:anywhere">' + f(x) + '</div>'; }).join('') || '<div class="ra-sub">' + none + '</div>')
       + (total > list.length ? '<div class="ra-sub">And ' + (total - list.length) + ' more.</div>' : '');
   }
+  function monthList(now) {
+    var out = [], y = +now.slice(0, 4), m = +now.slice(5);
+    for (var i = 0; i < 24; i++) { out.push([y + '-' + ('0' + m).slice(-2), 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[m - 1] + ' ' + y + (i ? '' : ', so far')]); if (!--m) { m = 12; y--; } }
+    return out;
+  }
   function reportCard(d) {
     var p = d.people, m = d.money, w = d.waiting_now;
     return '<div class="ra-h">' + h(d.client) + '</div><div class="ra-sub">' + h(day(d.from)) + ' to ' + h(day(d.to)) + (d.so_far ? ', so far' : '') + '. ' + d.jobs + (d.jobs === 1 ? ' job, ' : ' jobs, ') + d.open_jobs + ' open. Only for you, not for the client.</div>'
@@ -267,8 +272,7 @@
   async function drawClients(page, st) {
     var got = await Promise.all([req('GET', '/ma/client-report'), req('GET', '/ma/points?view=waiting')]), d = got[0], w = got[1] || {};
     if (!d || !d.ok) { page.innerHTML = '<div class="ra-err">' + h((d && d.error) || 'Could not load this. Please try again.') + '</div>'; return; }
-    var months = [], y = +d.month.slice(0, 4), m = +d.month.slice(5);
-    for (var i = 0; i < 24; i++) { months.push([y + '-' + ('0' + m).slice(-2), 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[m - 1] + ' ' + y + (i ? '' : ', so far')]); if (!--m) { m = 12; y--; } }
+    var months = monthList(d.month);
     page.innerHTML = tabs('clients', { waiting: w.waiting, todo: w.todo }, w.last_read) + '<div class="ra-card">' + (d.clients.length ? '<form class="ra-form" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin-top:0">'
       + fld('Client', '<select data-k="client" ' + FULL + '>' + opts([['', 'Choose a client']].concat(d.clients.map(function (c) { return [c, c]; })), '') + '</select>') + fld('Month of the report', '<select data-k="month" ' + FULL + '>' + opts(months, d.month) + '</select>')
       + '<div class="ra-btns" style="grid-column:1/-1">' + btn('report', 'Report card', true) + btn('note', 'Note before a call') + '</div></form>' : '<div class="ra-sub">No clients yet.</div>') + '<div class="ra-err" data-top role="alert"></div><div data-out aria-live="polite"></div></div>';
@@ -286,6 +290,53 @@
       if (!r || !r.ok) { out.innerHTML = ''; err.textContent = (r && r.error) || 'Could not load this. Please try again.'; return; }
       out.innerHTML = '<div style="margin-top:14px">' + (a === 'report' ? reportCard(r) : callNote(r)) + '</div>';
     };
+  }
+
+  // ── Missing data ──────────────────────────────────────────────────────────
+  var MISS = {
+    joining: ['No joining date', 'Everyone at Offer has a joining date.', 'People at Offer without a joining date. Open the profile, or use the tab Joining, and set it.'],
+    contacts: ['No client contact', 'Every active job has a client contact.', 'Active jobs without a client contact. Open the job and choose the contact.'],
+    interviews: ['No interview result', 'Every past interview has a result.', 'Interviews that are over and have no result. Open the profile and write the result.'],
+    reasons: ['No reason written', 'Every rejection of the last 6 months has a reason.', 'Rejected, not suitable or not interested in the last 6 months, without a written reason.']
+  };
+  function missRow(k, x) {
+    var to = '#mandate/' + x.mandate_id + (x.candidate_id ? '/profiles/' + x.candidate_id : '/setup');
+    return '<div class="ra-s" style="overflow-wrap:anywhere"><div class="ra-line"><b>' + h(x.name || x.job) + '</b></div>'
+      + (x.name ? '<div class="ra-sub">' + h(x.job) + '</div>' : '') + (x.why ? '<div class="ra-res">' + h(x.why.charAt(0).toUpperCase() + x.why.slice(1)) + '.</div>' : '')
+      + (k === 'interviews' ? '<div class="ra-res">' + (x.round ? h(x.round) + ', ' : '') + h(day(x.at)) + '</div>' : x.stage ? '<div class="ra-res">' + h(x.stage) + ' since ' + h(day(x.since)) + '</div>' : '')
+      + (x.mandate_id ? '<div class="ra-btns"><a class="btn btn-o" target="_blank" rel="noopener" href="' + to + '">' + (x.candidate_id ? 'Open profile' : 'Open job') + '</a></div>' : '') + '</div>';
+  }
+  async function drawMissing(page, st) {
+    var got = await Promise.all([req('GET', '/ma/missing?view=' + st.show + '&offset=' + (st.offset || 0)), req('GET', '/ma/points?view=waiting')]), d = got[0], w = got[1] || {}, m = MISS[st.show];
+    if (!d || !d.ok) { page.innerHTML = '<div class="ra-err">' + h((d && d.error) || 'Could not load this. Please try again.') + '</div>'; return; }
+    page.innerHTML = tabs('missing', { waiting: w.waiting, todo: w.todo }, w.last_read) + '<div class="ra-card"><div class="ra-btns" style="margin:0">' + Object.keys(MISS).map(function (k) {
+      return '<button class="btn ' + (k === st.show ? 'btn-g' : 'btn-o') + '" aria-pressed="' + (k === st.show) + '" data-m="show" data-v="' + k + '">' + MISS[k][0] + ' (' + d.counts[k] + ')</button>';
+    }).join('') + '</div><div class="ra-sub" style="padding:10px 0">' + (d.total ? m[2] + (st.show === 'reasons' ? ' <a href="#reasons">Write them on the page Missing reasons</a>.' : '') : m[1]) + '</div>' + d.rows.map(function (x) { return missRow(st.show, x); }).join('')
+      + (d.total > 25 ? '<div class="ra-btns"><button class="btn btn-o" data-m="prev"' + (st.offset ? '' : ' disabled') + '>Previous</button><button class="btn btn-o" data-m="next"' + (d.next_offset ? '' : ' disabled') + '>Next</button></div>' : '') + '</div>';
+    page.onclick = function (e) {
+      var b = e.target.closest('[data-m]'); if (!b) return;
+      var a = b.getAttribute('data-m');
+      if (a === 'view') return draw(page, { view: b.getAttribute('data-v') });
+      if (a === 'show') return drawMissing(page, { show: b.getAttribute('data-v') });
+      if (a === 'prev' || a === 'next') return drawMissing(page, { show: st.show, offset: Math.max(0, (st.offset || 0) + (a === 'next' ? 25 : -25)) });
+    };
+  }
+
+  // ── Report card of the agent ──────────────────────────────────────────────
+  async function drawCard(page, month) {
+    var got = await Promise.all([req('GET', '/ma/report-card' + (month ? '?month=' + month : '')), req('GET', '/ma/client-report'), req('GET', '/ma/points?view=waiting')]), d = got[0], now = got[1], w = got[2] || {};
+    if (!d || !d.ok || !now || !now.ok) { page.innerHTML = '<div class="ra-err">' + h((d && d.error) || 'Could not load this. Please try again.') + '</div>'; return; }
+    var t = d.total, pc = function (x) { return typeof x.yes_percent === 'number' ? x.yes_percent + '%' : 'not enough data'; };
+    page.innerHTML = tabs('card', { waiting: w.waiting, todo: w.todo }, w.last_read) + '<div class="ra-card"><form class="ra-form" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin-top:0">' + fld('Month of the report', '<select data-k="month" ' + FULL + '>' + opts(monthList(now.month), month || now.month) + '</select>') + '</form>'
+      + '<div class="ra-sub" style="margin-top:12px">' + h(day(d.from)) + ' to ' + h(day(d.to)) + (d.so_far ? ', so far' : '') + '. The agent read the ATS and the e-mails on ' + d.days_read + (d.days_read === 1 ? ' day' : ' days') + '.</div>'
+      + facts([fact(t.raised, 'Points raised'), fact(t.yes, 'You said yes', d.yes_still_to_do ? d.yes_still_to_do + ' still to do' : ''), fact(t.no, 'You said no'), fact(t.undone, 'Changes undone'), fact(t.waiting + t.later, 'No answer yet', t.later ? t.later + ' for later' : ''), fact(t.out_of_date, 'Out of date', 'changed before your answer')])
+      + (t.raised ? '<div class="ra-res" style="margin-top:10px">Yes, of all answers: <b>' + pc(t) + '</b></div>' : '')
+      + rows('By type', d.by_type, 0, function (x) { return '<b>' + h(x.type) + '</b>: ' + x.raised + ' raised, ' + x.yes + ' yes, ' + x.no + ' no' + (x.undone ? ', ' + x.undone + ' undone' : ''); }, 'No points in this month.')
+      + (d.undone.length ? rows('Undone', d.undone, t.undone, function (x) { return '<b>' + h(x.number) + '</b> ' + h(x.text) + ' <span class="ra-sub">' + h(day(x.undone_on)) + '</span>'; }, '') : '')
+      + rows('Good to know', d.notes, 0, h, '') + '</div>';
+    var f = page.querySelector('form'); f.onsubmit = function (e) { e.preventDefault(); };
+    f.querySelector('select').onchange = function () { drawCard(page, this.value); };
+    page.onclick = function (e) { var b = e.target.closest('[data-m=view]'); if (b) draw(page, { view: b.getAttribute('data-v') }); };
   }
 
   // a team member: only the calls assigned to them
@@ -319,6 +370,8 @@
   async function draw(page, st) {
     if (st.view === 'limits') return drawLimits(page);
     if (st.view === 'clients') return drawClients(page, {});
+    if (st.view === 'missing') return drawMissing(page, { show: 'joining' });
+    if (st.view === 'card') return drawCard(page, '');
     if (st.view === 'money') return drawMoney(page, { show: 'invoice' });
     if (st.view === 'joining') return drawJoining(page, { show: 'all' });
     var d = await req('GET', '/ma/points?view=' + st.view + '&offset=' + (st.offset || 0) + '&q=' + encodeURIComponent(st.q || ''));

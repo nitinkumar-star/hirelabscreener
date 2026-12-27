@@ -44,6 +44,7 @@ _MODULE_NAMES = [
     'sa_map',          # Screening Agent: function and product tags, Naukri Talent Map
     'sa_lessons',      # Screening Agent: lessons from results, approved by the admin
     'ma_points',       # Memory Agent: points, the admin's answers, approved changes and Undo
+    'ma_missing',  # Memory Agent: missing data, report card of the agent
     'ma_client_report',  # Memory Agent: report card of a client, note before a call
     'ma_money',        # Memory Agent: invoices to make, payments, guarantee, terms of each client
     'ma_joining',      # Memory Agent: calls from the offer to the joining day, results and risks
