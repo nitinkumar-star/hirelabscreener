@@ -182,6 +182,7 @@ def clients(conn, co):
     out = {}
     for r in conn.execute("SELECT client, COUNT(*) AS n FROM mandates WHERE owner_id=? AND TRIM(COALESCE(client,''))<>'' AND COALESCE(status,'')<>'central' GROUP BY client ORDER BY n DESC", (co,)):
         out.setdefault(company_key(r['client']), r['client'].strip())
+    out.pop(company_key(mp.POOL), None)
     return out
 
 

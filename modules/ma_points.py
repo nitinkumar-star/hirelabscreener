@@ -100,6 +100,9 @@ def clean(v, n):
     return ' '.join(_MONEY.sub('[salary]', redact(v)).split())[:n]
 
 
+POOL = 'Central Database'                                   # the candidate pool, also as the client name of an old job: never a client
+
+
 def label(n):
     return 'MA-%d' % n
 
