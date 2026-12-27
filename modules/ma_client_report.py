@@ -31,6 +31,7 @@ bp = Blueprint('ma_client_report', __name__, url_prefix='/api/ma')
 
 MIN_CASES, SHOW, QUESTIONS = 5, 10, 5
 NOT_ENOUGH = 'not enough data'
+CHASER = 'Feedback chaser sent to %'                         # written by the ATS itself when a chaser is sent, not by the team
 FEEDBACK_AFTER, QUIET_AFTER = 3, 14                         # days after which the call note asks about a CV, a job
 
 
@@ -255,7 +256,7 @@ def _promised(conn, co, c, today):
                           "ORDER BY importance='high' DESC, updated_at DESC, id DESC", (co, today)):
         if company_key(r['entity_name'] or r['client_name'] or '') in c['keys'] and not {'ra', 'sa'} & {str(t).lower() for t in mp._js(r['tags'], [])}:
             notes.append({'what': mp.clean(': '.join(x for x in (r['title'], r['content']) if x), 240), 'date': due(r['updated_at']), 'from': 'Memory'})
-    for r in conn.execute('SELECT note, created_at FROM mandate_client_notes WHERE owner_id=? AND is_active=1 AND mandate_id IN (%s) ORDER BY id DESC LIMIT 5' % marks, [co] + ids):
+    for r in conn.execute('SELECT note, created_at FROM mandate_client_notes WHERE owner_id=? AND is_active=1 AND note NOT LIKE ? AND mandate_id IN (%s) ORDER BY id DESC LIMIT 5' % marks, [co, CHASER] + ids):
         notes.append({'what': mp.clean(r['note'], 240), 'date': due(r['created_at']), 'from': 'job note'})
     tasks = [t for t in tasks if t['what']]
     return sorted(tasks, key=lambda t: t['due'] or '9'), [x for x in notes if x['what']][:5]
@@ -277,10 +278,12 @@ def _questions(conn, co, c, jobs, waiting, interviews):
     quiet = [j for j in jobs if (j['days_without_movement'] or 0) >= QUIET_AFTER]
     if quiet:
         q.append('Is %s still open? The last movement in the ATS was %d days ago.' % (quiet[0]['role'], quiet[0]['days_without_movement']))
-    n, x = _people(conn, co, c['jobs'], mp._plus(-90, today), today)
-    if n['rejected'] >= MIN_CASES and x['reasons']:
+    x = _people(conn, co, c['jobs'], mp._plus(-90, today), today)[1]
+    known = sum(x['reasons'].values())
+    if known >= MIN_CASES:                                      # a pattern: enough written reasons, and one of them stands out
         r, k = max(x['reasons'].items(), key=lambda r: r[1])
-        q.append('%d of %d rejections in the last 90 days were for "%s". Should we change what we look for?' % (k, n['rejected'], r))
+        if k * 10 >= known * 4:
+            q.append('%d of the %d rejections with a written reason in the last 90 days were for "%s". Should we change what we look for?' % (k, known, r))
     if any(M.Terms(conn, co, M._settings(conn, co)).saved(c['name'])[k] is None for k in ('payment_days', 'guarantee_days')):
         q.append('What are the agreed payment days and the guarantee period? They are not saved in the ATS.')
     return q[:QUESTIONS]
@@ -292,8 +295,8 @@ def call_note(conn, co):
     """Short note before a call with a client contact: open jobs, CVs waiting for feedback, interviews without a result, open tasks and what was promised, client limits, up to 5 questions. For the admin only."""
     c, today = _client(conn, co, request.args.get('client')), ts()[:10]
     live = [m['id'] for m in c['jobs'] if (m['status'] or 'active').lower() == 'active']
-    pulse = job_pulse.build(conn, co, live)[0] if live else {}
-    jobs = sorted(({'mandate_id': j['id'], 'role': j['role'] or '', 'location': j.get('location') or '', 'days_without_movement': j['stalled_days'], 'whose_move': {'us': 'us', 'client': 'client', 'candidate': 'candidate'}.get(j['ball']['who'], ''),
+    pulse, place = job_pulse.build(conn, co, live)[0] if live else {}, {m['id']: (m['location'] or '').strip() for m in c['jobs']}
+    jobs = sorted(({'mandate_id': j['id'], 'role': j['role'] or '', 'location': place.get(j['id'], ''), 'days_without_movement': j['stalled_days'], 'whose_move': {'us': 'us', 'client': 'client', 'candidate': 'candidate'}.get(j['ball']['who'], ''),
                     'contact': (j.get('spoc') or {}).get('name') or ''} for j in pulse.values()), key=lambda j: -(j['days_without_movement'] or 0))
     waiting, interviews = _with_client(conn, co, c)
     tasks, notes = _promised(conn, co, c, today)
