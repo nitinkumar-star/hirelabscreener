@@ -43,6 +43,7 @@ _MODULE_NAMES = [
     'sa_check',        # Screening Agent: check list, SA's checks, CVs to open, results of CVs
     'sa_map',          # Screening Agent: function and product tags, Naukri Talent Map
     'sa_lessons',      # Screening Agent: lessons from results, approved by the admin
+    'sa_report',       # Screening Agent: did a lesson help, report card of a position
     'sa_reasons',      # Screening Agent: people without a written reason, stage changes
     'sa_map_admin',    # Screening Agent: nearby list of the map, deleting a person, AI for unclear functions
     'mail_guard',      # per-job switch: automated e-mails OFF for that job's candidates

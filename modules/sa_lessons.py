@@ -24,7 +24,7 @@ sheet) and puts it there with a second click. There is no second rule book.
 Routes
   GET  /api/sa/lessons                  ?mandate_id= &status= &for= &brief=1 &offset=
   POST /api/sa/lessons                  suggest one (Claude or screen)
-  POST /api/sa/lessons/<id>/<approve|reject|working|remove>     ATS screen only
+  POST /api/sa/lessons/<id>/<approve|reject|working|remove|keep>     ATS screen only; keep = SA's advice is not wanted
   GET  /api/sa/lessons/<id>/change      ?mandate_id=   the prepared change
   POST /api/sa/lessons/<id>/change      {"mandate_id"} or {"skip": true}        ATS screen only
   GET  /api/sa/desk                     what waits for the admin
@@ -247,7 +247,7 @@ def _out(conn, co, l, brief):
     out = {'id': l['id'], 'lesson': label(l['number']), 'status': l['status'], 'for': ABOUT[l['about']], 'about': l['about'], 'verdict': l['verdict'], 'names': json.loads(l['names'] or '[]'),
            'seen': l['seen'], 'suggestion': l['suggestion'], 'applies_to': _where_text(l), 'level': l['level'], 'proof': proof,
            'strings': [s[0] for s in conn.execute("SELECT s.number FROM sa_lesson_proof p JOIN ra_strings s ON s.id=p.ref_id AND s.company_id=p.company_id WHERE p.lesson_id=? AND p.kind='string' ORDER BY s.id", (l['id'],))],
-           'at': l['created_at'], 'approved_at': l['approved_at']}
+           'at': l['created_at'], 'approved_at': l['approved_at'], 'suggested_status': l['advice'], 'suggested_why': l['advice_why'] if l['advice'] else ''}
     if not brief:
         done = conn.execute('SELECT p.place, p.ref_id, p.created_at, m.role, m.client FROM sa_lesson_places p LEFT JOIN mandates m ON m.id=p.mandate_id AND m.owner_id=p.company_id '
                             'WHERE p.lesson_id=? ORDER BY p.created_at', (l['id'],)).fetchall()
@@ -384,7 +384,7 @@ def _screen_only(d):
         raise Bad('Only the admin can decide this, on the ATS screen.', 403)
 
 
-@bp.route('/lessons/<int:lid>/<any(approve,reject,working,remove):what>', methods=['POST'])
+@bp.route('/lessons/<int:lid>/<any(approve,reject,working,remove,keep):what>', methods=['POST'])
 @_admin
 def decide(conn, co, lid, what):
     d = _body()
@@ -393,7 +393,7 @@ def decide(conn, co, lid, what):
     why = _line(d.get('reason'), need=what == 'remove')
     _lock(conn)
     l = _get(conn, co, lid)
-    allowed = {'approve': ('Suggested',), 'reject': ('Suggested',), 'working': ('Approved',), 'remove': IN_USE}[what]
+    allowed = {'approve': ('Suggested',), 'reject': ('Suggested',), 'working': ('Approved',), 'remove': IN_USE, 'keep': IN_USE}[what]
     if l['status'] not in allowed:
         raise Bad('This lesson is %s now. Open the page again.' % l['status'], 409)
     if what == 'approve':
@@ -403,9 +403,10 @@ def decide(conn, co, lid, what):
         except Bad as e:
             raise Bad(str(e).replace('Not saved', 'Not approved, because the proof has changed', 1), e.code)
         conn.execute("UPDATE sa_lessons SET status='Approved', approved_by=?, approved_at=? WHERE id=?", (_me(), ts(), lid))
-    else:
+    elif what != 'keep':
         conn.execute('UPDATE sa_lessons SET status=? WHERE id=?', ('Working' if what == 'working' else 'Removed', lid))
-    _log(conn, co, lid, {'approve': 'approved', 'reject': 'not approved', 'working': 'working', 'remove': 'removed'}[what], why)
+    conn.execute("UPDATE sa_lessons SET advice='' WHERE id=?", (lid,))
+    _log(conn, co, lid, {'approve': 'approved', 'reject': 'not approved', 'working': 'working', 'remove': 'removed', 'keep': 'stays as it is'}[what], why)
     conn.commit()
     return {'lesson': _out(conn, co, _get(conn, co, lid), False)}
 
@@ -568,10 +569,12 @@ def desk(conn, co):
     out = [_out(conn, co, l, False) for l in rows if l['status'] == 'Suggested']
     done = {r[0] for r in conn.execute('SELECT lesson_id FROM sa_lesson_places WHERE company_id=?', (co,))}
     change_ = [_out(conn, co, l, False) for l in rows if l['status'] in IN_USE and l['about'] != 'checks' and l['id'] not in done and not l['skipped_at']][:30]
+    advice = [_out(conn, co, l, False) for l in rows if l['status'] in IN_USE and l['advice']][:30]
+    change_ = [x for x in change_ if not x['suggested_status']]                  # shown once: with the question first
     skips = conn.execute("SELECT r.mandate_id, m.role, m.client, COUNT(*) AS n FROM sa_checks k JOIN (SELECT group_id, MIN(mandate_id) AS mandate_id FROM ext_screen_runs WHERE company_id=? GROUP BY group_id) r "
                          "ON r.group_id=k.group_id JOIN mandates m ON m.id=r.mandate_id AND m.owner_id=k.company_id WHERE k.company_id=? AND k.opinion='wrong_skip' AND k.decision='' "
                          'GROUP BY r.mandate_id ORDER BY n DESC LIMIT 30', (co, co)).fetchall()
-    return {'lessons': out, 'changes': change_, 'in_use': sum(1 for l in rows if l['status'] in IN_USE),
+    return {'lessons': out, 'advice': advice, 'changes': change_, 'in_use': sum(1 for l in rows if l['status'] in IN_USE),
             'wrong_skips': [{'mandate_id': r['mandate_id'], 'job': ', '.join(x for x in (r['role'], r['client']) if x), 'count': r['n']} for r in skips],
             'tags': conn.execute("SELECT COUNT(DISTINCT person_id) FROM sa_tag_log WHERE company_id=? AND status='suggested'", (co,)).fetchone()[0],
             'missing_reasons': len(missing(conn, co))}

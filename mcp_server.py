@@ -96,7 +96,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.15.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.16.0"}
 
 
 class ATSHTTPError(Exception):
@@ -829,6 +829,14 @@ def tool_sa_suggest_lesson(mandate_id: int, level: str, about: str, seen: str, s
         "candidate_ids": candidate_ids, "strings": strings or []})
 
 
+def tool_sa_suggest_lesson_status(lesson_id: int, status: str, reason: str):
+    return _ra("POST", f"/api/sa/lessons/{int(lesson_id)}/advice", payload={"status": status, "reason": reason})
+
+
+def tool_sa_report_card(mandate_id: int):
+    return _ra("GET", f"/api/sa/mandate/{int(mandate_id)}/report-card")
+
+
 def tool_sa_stage_changes(since: str, mandate_id: int = 0, offset: int = 0):
     p = {"since": since, "mandate_id": mandate_id, "offset": offset}
     return _ra("GET", "/api/sa/stage-changes", params={k: v for k, v in p.items() if v})
@@ -1512,6 +1520,25 @@ TOOLS = [
             "names": {"type": "array", "maxItems": 10, "items": {"type": "string"}}, "seen": {"type": "string"}, "suggestion": {"type": "string"},
             "candidate_ids": {"type": "array", "minItems": 3, "maxItems": 30, "items": {"type": "integer"}},
             "strings": {"type": "array", "maxItems": 20, "items": {"type": "string"}}}, "required": ["mandate_id", "level", "about", "seen", "suggestion", "candidate_ids"]},
+    },
+    {
+        "name": "sa_suggest_lesson_status",
+        "description": ("Screening Agent: suggest that a lesson in use is Working or should be Removed, with one short reason from its numbers. Refused until 2 new strings were "
+                        "screened after the approval and there are 20 people before and after. It changes no status: the admin decides on the ATS screen. lesson_id is the id in "
+                        "sa_read_lessons (lesson_id in sa_report_card), not the L-number. Company admins only. Source: POST /api/sa/lessons/<id>/advice."),
+        "handler": tool_sa_suggest_lesson_status, "write": True,
+        "annotations": {"title": "Suggest Working or Removed", "readOnlyHint": False, "destructiveHint": False},
+        "inputSchema": {"type": "object", "properties": {"lesson_id": {"type": "integer"}, "status": {"type": "string", "enum": ["Working", "Removed"]}, "reason": {"type": "string"}},
+                        "required": ["lesson_id", "status", "reason"]},
+    },
+    {
+        "name": "sa_report_card",
+        "description": ("Screening Agent: report card of one mandate: wrong Skips per 100 checked cards, suggested CVs that were a good choice, how many were shortlisted, lessons "
+                        "Working or Removed, and for up to 5 lessons in use the numbers before and after the approval (effects). Where it says 'not enough data', say exactly that; "
+                        "never work out a percentage yourself. The numbers show what happened, not why. Company admins only. Source: GET /api/sa/mandate/<id>/report-card."),
+        "handler": tool_sa_report_card,
+        "annotations": {"title": "Read the SA report card", "readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {"mandate_id": {"type": "integer"}}, "required": ["mandate_id"]},
     },
     {
         "name": "sa_stage_changes",
