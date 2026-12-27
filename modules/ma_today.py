@@ -13,7 +13,7 @@ import json
 
 from flask import Blueprint
 
-from modules import job_pulse, ma_client_report, ma_joining, ma_money, ma_points as mp
+from modules import job_pulse, ma_client_report, ma_joining, ma_missing, ma_money, ma_points as mp
 from modules.ra_search import _admin
 from modules.shared import ts
 
@@ -93,6 +93,9 @@ def today(conn, co):
     ready = ma_client_report.month_ready(conn, co, last)
     if ready:
         d['client_reports_ready'] = ready
+    week = ma_missing.reasons_week(conn, co, last)
+    if week:
+        d['missing_reasons_this_week'] = week
     total = {k: len(d[k]) for k in ('waiting', 'approved_to_do', 'interviews_today', 'interviews_without_result', 'with_client', 'jobs', 'joinings', 'money')}
     d['total'], d['left_out'] = total, {}
     for k, keep in CUT:

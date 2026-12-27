@@ -96,7 +96,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.21.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.22.0"}
 
 
 class ATSHTTPError(Exception):
@@ -904,6 +904,11 @@ def tool_ma_read_call_note(client: str):
     return _ra("GET", "/api/ma/call-note", params={"client": client})
 
 
+def tool_ma_read_missing_data(view: str = "", offset: int = 0):
+    p = {"view": view, "offset": offset}
+    return _ra("GET", "/api/ma/missing", params={k: v for k, v in p.items() if v} or None)
+
+
 # ── Tool registry (name -> schema + handler). Descriptions double as the
 #    "map" that teaches Claude what data exists and where it comes from. ──────
 TOOLS = [
@@ -1619,7 +1624,7 @@ TOOLS = [
         "name": "ma_read_today",
         "description": ("Memory Agent: the short daily read. Points waiting for the user (most important first), approved things the user still has to do, today's interviews, past "
                         "interviews without a result, people with the client and days waiting, joinings with a call due or a risk, money points (invoices, payments, guarantee), and active jobs with days without movement and whose move it is. read_from: read "
-                        "the client e-mails from this time on. as_of: send it back as run_as_of in ma_add_points. left_out says how many rows did not fit. client_reports_ready: only on the first read of a month, offer the user these reports. Never call a job "
+                        "the client e-mails from this time on. as_of: send it back as run_as_of in ma_add_points. left_out says how many rows did not fit. client_reports_ready: only on the first read of a month, offer the user these reports. missing_reasons_this_week: only on the first read since Saturday, tell the user the number and the page Missing reasons. Never call a job "
                         "stalled. Company admins only. Source: GET /api/ma/today."),
         "handler": tool_ma_read_today,
         "annotations": {"title": "Read the day (Memory Agent)", "readOnlyHint": True},
@@ -1738,6 +1743,15 @@ TOOLS = [
         "handler": tool_ma_read_call_note,
         "annotations": {"title": "Read the call note", "readOnlyHint": True},
         "inputSchema": {"type": "object", "properties": {"client": {"type": "string", "description": "Client name as on the job."}}, "required": ["client"]},
+    },
+    {
+        "name": "ma_read_missing_data",
+        "description": ("Memory Agent: what is missing in the ATS. joining: people at Offer without a joining date. contacts: active jobs without a client contact. interviews: past interviews without a result. "
+                        "reasons: rejections without a written reason, last 6 months. Without view: the counts and the first 5 of each; with view: 25 per page. Ask the user, never guess a date, a result or a reason. "
+                        "Company admins only. Source: GET /api/ma/missing."),
+        "handler": tool_ma_read_missing_data,
+        "annotations": {"title": "Read missing data", "readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {"view": {"type": "string", "enum": ["joining", "contacts", "interviews", "reasons"]}, "offset": {"type": "integer"}}},
     },
     {
         "name": "ma_save_call_result",
