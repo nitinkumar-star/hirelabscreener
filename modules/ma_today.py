@@ -13,7 +13,7 @@ import json
 
 from flask import Blueprint
 
-from modules import job_pulse, ma_joining, ma_money, ma_points as mp
+from modules import job_pulse, ma_client_report, ma_joining, ma_money, ma_points as mp
 from modules.ra_search import _admin
 from modules.shared import ts
 
@@ -90,6 +90,9 @@ def today(conn, co):
          'interviews_today': iv_today, 'interviews_without_result': iv_past, 'with_client': with_client(conn, co, day), 'jobs': jobs,
          'joining_calls': calls, 'joinings': joinings, 'money': ma_money.for_today(conn, co),
          'note': 'Show the days only. A job is not stalled or closed until the admin says so.'}
+    ready = ma_client_report.month_ready(conn, co, last)
+    if ready:
+        d['client_reports_ready'] = ready
     total = {k: len(d[k]) for k in ('waiting', 'approved_to_do', 'interviews_today', 'interviews_without_result', 'with_client', 'jobs', 'joinings', 'money')}
     d['total'], d['left_out'] = total, {}
     for k, keep in CUT:
