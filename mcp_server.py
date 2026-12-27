@@ -96,7 +96,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.18.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.19.0"}
 
 
 class ATSHTTPError(Exception):
@@ -876,6 +876,21 @@ def tool_ma_suggest_client_limit(client: str, value: str, proof: dict, kind: str
     return _ra("POST", "/api/ma/limits", payload={"client": client, "value": value, "proof": proof, "kind": kind, "scope": scope, "text": text})
 
 
+def tool_ma_read_joining_calls(view: str = "today", offset: int = 0):
+    out = _ra("GET", "/api/ma/joining", params={"view": view, "offset": offset})
+    for k in ("callers", "caller_id"):
+        out.pop(k, None)
+    for p in out.get("people") or []:
+        for k in ("phone", "caller_id", "id"):
+            p.pop(k, None)
+    return out
+
+
+def tool_ma_save_call_result(call_id: int, name: str, outcome: str, user_words: str, resigned: str = "", date_ok: str = "", new_date: str = "", other_offer: str = "", note: str = ""):
+    return _ra("POST", "/api/ma/joining/calls/%d/result" % int(call_id), payload={"name": name, "outcome": outcome, "user_words": user_words, "resigned": resigned, "date_ok": date_ok,
+                                                                                 "new_date": new_date, "other_offer": other_offer, "note": note})
+
+
 # ── Tool registry (name -> schema + handler). Descriptions double as the
 #    "map" that teaches Claude what data exists and where it comes from. ──────
 TOOLS = [
@@ -1590,7 +1605,7 @@ TOOLS = [
     {
         "name": "ma_read_today",
         "description": ("Memory Agent: the short daily read. Points waiting for the user (most important first), approved things the user still has to do, today's interviews, past "
-                        "interviews without a result, people with the client and days waiting, and active jobs with days without movement and whose move it is. read_from: read "
+                        "interviews without a result, people with the client and days waiting, joinings with a call due or a risk, and active jobs with days without movement and whose move it is. read_from: read "
                         "the client e-mails from this time on. as_of: send it back as run_as_of in ma_add_points. left_out says how many rows did not fit. Never call a job "
                         "stalled. Company admins only. Source: GET /api/ma/today."),
         "handler": tool_ma_read_today,
@@ -1673,6 +1688,29 @@ TOOLS = [
             "text": {"type": "string", "description": "The question to the user in one line."},
             "proof": {"type": "object", "properties": {"source": {"type": "string", "enum": ["email", "ats", "admin"]}, "date": {"type": "string"}, "message_id": {"type": "string"},
                                                        "from_company": {"type": "string"}, "quote": {"type": "string"}}, "required": ["source"]}}, "required": ["client", "value", "proof"]},
+    },
+    {
+        "name": "ma_read_joining_calls",
+        "description": ("Memory Agent: people between the accepted offer and the joining day, with their planned calls, past results and risks (resignation not given, joining date moved, "
+                        "counter or other offer, no answer twice). need says what is missing: the joining date, or whether they joined. view: today (due, late, missing), risks or all. "
+                        "on false: the user has not started the calls yet, that is done on the MA Desk, tab Joining. Company admins only. Source: GET /api/ma/joining."),
+        "handler": tool_ma_read_joining_calls,
+        "annotations": {"title": "Read joining calls", "readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {"view": {"type": "string", "enum": ["today", "risks", "all"]}, "offset": {"type": "integer"}}},
+    },
+    {
+        "name": "ma_save_call_result",
+        "description": ("Memory Agent: save what the USER told you about a joining call they made. Only facts the user said in this conversation; leave a field empty when they did not say it, "
+                        "never guess. name must be the person of that call. A new joining date is not written: it becomes a point (MA-number) that waits for the user's yes. "
+                        "This never moves a stage. Company admins only. Source: POST /api/ma/joining/calls/<id>/result."),
+        "handler": tool_ma_save_call_result, "write": True,
+        "annotations": {"title": "Save a joining call result", "readOnlyHint": False, "destructiveHint": False},
+        "inputSchema": {"type": "object", "properties": {
+            "call_id": {"type": "integer", "description": "call_id from ma_read_joining_calls."}, "name": {"type": "string", "description": "The candidate, as shown there."},
+            "outcome": {"type": "string", "enum": ["spoke", "no_answer"]}, "resigned": {"type": "string", "enum": ["", "yes", "no"], "description": "Resignation given at the present employer."},
+            "date_ok": {"type": "string", "enum": ["", "yes", "no"], "description": "Is the saved joining date still right."}, "new_date": {"type": "string", "description": "With date_ok no: the new date, 2027-03-16."},
+            "other_offer": {"type": "string", "enum": ["", "none", "counter", "other"]}, "note": {"type": "string", "description": "At most 300 characters, no salary or phone."},
+            "user_words": {"type": "string", "description": "What the user said, word for word."}}, "required": ["call_id", "name", "outcome", "user_words"]},
     },
     {
         "name": "ra_create_string",

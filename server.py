@@ -1719,6 +1719,11 @@ def _reminder_scheduler_loop():
             _ac = get_db()
             try:
                 run_auto_rules(_ac)
+                try:
+                    from modules import ma_joining
+                    ma_joining.tick(_ac)             # Memory Agent: calls from the offer to the joining day
+                except Exception as _mj_err:
+                    print(f'[reminder-scheduler] joining calls: {_mj_err}')
                 from modules.todo_ai import run_morning_push
                 run_morning_push(_ac)                # opt-in 09:30 summary on the phone
                 try:

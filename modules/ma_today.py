@@ -13,7 +13,7 @@ import json
 
 from flask import Blueprint
 
-from modules import job_pulse, ma_points as mp
+from modules import job_pulse, ma_joining, ma_points as mp
 from modules.ra_search import _admin
 from modules.shared import ts
 
@@ -22,8 +22,8 @@ bp = Blueprint('ma_today', __name__, url_prefix='/api/ma')
 MAX_CHARS = 12000
 MOVE = {'us': 'us', 'client': 'client', 'candidate': 'candidate'}
 # lists get shorter from the end, the least urgent list first; 'waiting' always keeps the 7 points of one message
-CUT = (('jobs', 0), ('interviews_without_result', 5), ('with_client', 5), ('approved_to_do', 3), ('waiting', 7), ('interviews_today', 10),
-       ('interviews_without_result', 0), ('with_client', 0), ('approved_to_do', 0))
+CUT = (('jobs', 0), ('interviews_without_result', 5), ('with_client', 5), ('approved_to_do', 3), ('joinings', 10), ('waiting', 7), ('interviews_today', 10),
+       ('interviews_without_result', 0), ('with_client', 0), ('approved_to_do', 0), ('joinings', 0))
 
 
 def _size(d):
@@ -84,12 +84,13 @@ def today(conn, co):
                    for j in pulse.values()), key=lambda j: -(j['days_without_movement'] or 0))
     iv_today, iv_past = interviews(conn, co, as_of[:16].replace('T', ' '))
     todo = conn.execute("SELECT * FROM ma_points WHERE company_id=? AND status='Approved' ORDER BY id", (co,)).fetchall()
+    calls, joinings = ma_joining.for_today(conn, co)
     d = {'as_of': as_of, 'read_from': last or mp._plus(-7) + 'T00:00:00', 'first_run': not last,
          'waiting': [mp.out(conn, co, p, False) for p in mp.waiting(conn, co)], 'approved_to_do': [{k: v for k, v in mp.out(conn, co, p, False).items() if k in ('number', 'name', 'job', 'text')} for p in todo],
          'interviews_today': iv_today, 'interviews_without_result': iv_past, 'with_client': with_client(conn, co, day), 'jobs': jobs,
-         'joinings_and_money': 'not available yet',
+         'joining_calls': calls, 'joinings': joinings, 'money': 'not available yet',
          'note': 'Show the days only. A job is not stalled or closed until the admin says so.'}
-    total = {k: len(d[k]) for k in ('waiting', 'approved_to_do', 'interviews_today', 'interviews_without_result', 'with_client', 'jobs')}
+    total = {k: len(d[k]) for k in ('waiting', 'approved_to_do', 'interviews_today', 'interviews_without_result', 'with_client', 'jobs', 'joinings')}
     d['total'], d['left_out'] = total, {}
     for k, keep in CUT:
         while _size(d) > MAX_CHARS and len(d[k]) > keep:
