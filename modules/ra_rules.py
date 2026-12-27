@@ -451,6 +451,17 @@ def restore(conn, co, rid):
     return {'rule': _public(conn, co, [_rule(conn, co, rid)])[0]}
 
 
+def add_suggestion(conn, co, p, text, reason, via, old=None):
+    """A rule that waits for the admin. p: level, family_id, mandate_id. Inside the caller's transaction."""
+    _no_twin(conn, co, p, text)
+    waiting = _same_place(conn, co, p, ('suggested',))
+    if any(key(x['text']) == key(text) for x in waiting):
+        raise Bad('This rule is already suggested and waits for approval.', 409)
+    if len(waiting) >= 20:
+        raise Bad('20 suggestions already wait here. The admin should approve or reject some first.', 409)
+    return _insert(conn, co, p['level'], p['family_id'], p['mandate_id'], text, 'suggested', 'suggested', via, reason=reason, replaces=old)
+
+
 @bp.route('/rules/suggest', methods=['POST'])
 @_admin
 def suggest(conn, co):
@@ -466,13 +477,7 @@ def suggest(conn, co):
     _lock(conn)
     if old:
         old = _rule(conn, co, old['id'])
-    _no_twin(conn, co, p, text)
-    waiting = _same_place(conn, co, p, ('suggested',))
-    if any(key(x['text']) == key(text) for x in waiting):
-        raise Bad('This rule is already suggested and waits for approval.', 409)
-    if len(waiting) >= 20:
-        raise Bad('20 suggestions already wait here. The admin should approve or reject some first.', 409)
-    rid = _insert(conn, co, p['level'], p['family_id'], p['mandate_id'], text, 'suggested', 'suggested', _via(d), reason=reason, replaces=old)
+    rid = add_suggestion(conn, co, p, text, reason, _via(d), old)
     conn.commit()
     return {'suggestion': _public(conn, co, [_rule(conn, co, rid)])[0],
             'note': 'Suggested only. It is used after a company admin approves it in the ATS: RA Desk, or the RA tab of the job.'}

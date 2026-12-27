@@ -249,7 +249,7 @@
       var cut = Object.keys(d.left_out).length;
       box.innerHTML = top + '</div><div class="ra-line" style="margin-top:10px"><span class="ra-tag">' + h(d.job.kind_of_work) + '</span>' + (d.job.products.length ? '<span class="ra-tag">' + h(d.job.products.join(', ')) + '</span>' : '')
         + '<span class="ra-tag">' + d.people.in_ats + ' in ATS</span><span class="ra-tag">' + d.people.seen_on_naukri + ' seen on Naukri</span><span class="ra-tag">' + d.job.jobs_counted + (d.job.jobs_counted === 1 ? ' job' : ' jobs') + '</span></div>'
-        + lines('What is missing', d.missing) + PACK.map(function (p) { return lines(p[1], d[p[0]]); }).join('')
+        + lines('What is missing', d.missing) + lines('Lessons RA follows', d.lessons) + PACK.map(function (p) { return lines(p[1], d[p[0]]); }).join('')
         + Object.keys(d.untried).map(function (k) { return lines('Not tried yet: ' + k, [d.untried[k].join(', ')]); }).join('')
         + (cut ? '<div class="ra-sub" style="margin-top:8px">The longest lists are cut to keep the pack short.</div>' : '');
     };
@@ -280,6 +280,7 @@
     drawNote(card(w, 'Research note'), m.id, '', function () { cov.innerHTML = ''; drawCoverage(card(cov, 'Coverage'), { mandate_id: m.id }); });
     RASearch.mount(m.id, w);
     if (window.SACheck) SACheck.mount(m.id, w);
+    if (window.SALessons) SALessons.mount(m.id, w);
     if (window.RARules) RARules.mount(m.id, w);
     w.appendChild(cov); drawCoverage(card(cov, 'Coverage'), { mandate_id: m.id });
     drawSuggested(card(w, 'RA suggested'), m.id);
@@ -305,7 +306,7 @@
     if (!d || !d.ok) return failed(page, 'RA Desk', d);
     page.innerHTML = '<h2>RA Desk</h2><div class="ra-sub">Research Agent: what waits for you, all positions and the family sheets.</div>'
       + (d.memory_notes ? '<div class="ra-card" data-mem><div class="ra-top"><div><div class="ra-h">Old RA notes in Memory: ' + d.memory_notes + '</div><div class="ra-sub">They can be copied to the RA tab of their job. The originals stay in Memory.</div></div><button class="btn btn-o" data-d="memory">Show what will be copied</button></div></div>' : '')
-      + '<div class="ra-card"><div class="ra-h">Waiting for your approval (' + d.waiting.length + ')</div>' + (d.waiting.map(waitHtml).join('') || '<div class="ra-sub">Nothing is waiting.</div>') + '</div>'
+      + '<div class="ra-card"><div class="ra-h">Waiting for your approval (' + d.waiting.length + ')</div>' + (d.waiting.map(waitHtml).join('') || '<div class="ra-sub">Nothing is waiting.</div>') + '</div><div data-sa></div>'
       + '<div class="ra-card"><div class="ra-top"><div class="ra-h">Active positions (' + d.total + ')</div><form data-q class="ra-btns" style="margin:0"><input name="q" type="search" aria-label="Find a position" placeholder="Role or client" value="' + h(st.q) + '"><button class="btn btn-o">Find</button></form></div>'
       + d.jobs.map(function (j) {
         return '<div class="ra-a"><div style="flex:1 1 300px;min-width:0;overflow-wrap:anywhere">' + jobLink(j.id, j.role + ', ' + j.client) + (j.location ? ' <span class="ra-sub">' + h(j.location) + '</span>' : '')
@@ -318,6 +319,7 @@
         return '<div class="ra-a"><div><b>' + h(f.name) + '</b> <span class="ra-sub">' + 'Jobs: ' + f.jobs + ', active family rules: ' + f.rules + ', ' + f.tried + ' of ' + f.listed + ' coverage items tried</span></div>'
           + '<div class="ra-btns" style="margin:0"><button class="btn btn-o" data-d="rules" data-f="' + i + '">Rules</button><button class="btn btn-o" data-d="cov" data-f="' + i + '">Coverage</button></div></div>'; }).join('')
         || '<div class="ra-sub">No family yet. It is made with the first search string or in the RA tab of a job.</div>') + '</div><div data-fam></div>';
+    if (window.SALessons) SALessons.desk(page.querySelector('[data-sa]'), openJob, function () { drawDesk(page, st); });
     page.querySelector('[data-q]').onsubmit = function (e) { e.preventDefault(); drawDesk(page, { q: this.elements.q.value, offset: 0 }); };
     page.onclick = async function (e) {
       var a = e.target.closest('[data-job]');
