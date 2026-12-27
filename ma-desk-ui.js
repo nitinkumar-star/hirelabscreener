@@ -1,10 +1,10 @@
 /*
  * MA Desk (Memory Agent). Company admins only; a team member who makes joining calls sees only their calls here. Look and helpers: ra-ui.js.
- * Server: modules/ma_points.py, ma_limits.py, ma_joining.py. Sidebar: MA Desk (#ma).
+ * Server: modules/ma_points.py, ma_limits.py, ma_joining.py, ma_money.py. Sidebar: MA Desk (#ma).
  */
 (function () {
   'use strict';
-  var h, when, VIEWS = [['waiting', 'Waiting'], ['todo', 'To do'], ['changed', 'What was changed'], ['closed', 'Closed'], ['joining', 'Joining'], ['limits', 'Client limits']];
+  var h, when, VIEWS = [['waiting', 'Waiting'], ['todo', 'To do'], ['changed', 'What was changed'], ['closed', 'Closed'], ['joining', 'Joining'], ['money', 'Money'], ['limits', 'Client limits']];
   var CHANGE = { stage: 'Stage', interview: 'Interview', interview_result: 'Interview result', job_status: 'Job', joining_date: 'Joining date', client_limit: 'Client limit' };
   function tag(t, cls) { return '<span class="ra-tag' + (cls ? ' ' + cls : '') + '">' + h(t) + '</span>'; }
   function btn(k, t, main) { return '<button class="btn ' + (main ? 'btn-g' : 'btn-o') + '" data-m="' + k + '">' + t + '</button>'; }
@@ -90,13 +90,13 @@
   function opts(list, now) { return list.map(function (o) { return '<option value="' + o[0] + '"' + (String(o[0]) === String(now == null ? '' : now) ? ' selected' : '') + '>' + h(o[1]) + '</option>'; }).join(''); }
   function sel(k, list, now) { return '<select data-k="' + k + '" ' + FULL + '>' + opts(list, now) + '</select>'; }
   function team(d, first) { return [[0, first]].concat(d.callers.map(function (u) { return [u.id, u.name]; })); }
-  function resultForm(c) {
+  function resultForm(c, after) {
     var yn = [['', 'Not asked'], ['yes', 'Yes'], ['no', 'No']];
     return '<form class="ra-form" data-call="' + c.call_id + '" style="grid-template-columns:minmax(0,1fr)"><b>Call of ' + h(day(c.date)) + '</b>'
       + fld('Did you speak?', sel('outcome', [['spoke', 'Spoke'], ['no_answer', 'No answer']], c.outcome))
-      + '<div data-spoke style="display:grid;gap:10px;min-width:0">' + fld('Resignation given?', sel('resigned', yn, c.resigned)) + fld('Is the joining date still right?', sel('date_ok', yn, c.date_ok))
+      + '<div data-spoke style="display:grid;gap:10px;min-width:0">' + (after ? fld('Do they still work there?', sel('still_there', yn, c.still_there)) : fld('Resignation given?', sel('resigned', yn, c.resigned)) + fld('Is the joining date still right?', sel('date_ok', yn, c.date_ok))
       + '<div data-new style="display:none">' + fld('New joining date, if they said one', '<input type="date" data-k="new_date" ' + FULL + '>') + '</div>'
-      + fld('Another offer?', sel('other_offer', [['', 'Not asked'], ['none', 'No'], ['counter', 'Counter offer from the present employer'], ['other', 'Offer from another company']], c.other_offer)) + '</div>'
+      + fld('Another offer?', sel('other_offer', [['', 'Not asked'], ['none', 'No'], ['counter', 'Counter offer from the present employer'], ['other', 'Offer from another company']], c.other_offer))) + '</div>'
       + fld('Short note', '<input data-k="note" maxlength="300" value="' + h(c.note || '') + '" ' + FULL + '>')
       + '<div class="ra-btns"><button class="btn btn-g" type="submit">Save the result</button>' + btn('close', 'Cancel') + '</div><div class="ra-err" data-f role="alert"></div></form>';
   }
@@ -104,13 +104,13 @@
     var f = slot.querySelector('form'), g = function (k) { return f.querySelector('[data-k=' + k + ']'); };
     f.onchange = function () {
       f.querySelector('[data-spoke]').style.display = g('outcome').value === 'spoke' ? 'grid' : 'none';
-      f.querySelector('[data-new]').style.display = g('date_ok').value === 'no' ? '' : 'none';
+      if (g('date_ok')) f.querySelector('[data-new]').style.display = g('date_ok').value === 'no' ? '' : 'none';
     };
     f.onchange();
     f.onsubmit = async function (e) {
       e.preventDefault();
       var b = f.querySelector('[type=submit]'), o = {}; b.disabled = true;
-      ['outcome', 'resigned', 'date_ok', 'new_date', 'other_offer', 'note'].forEach(function (k) { o[k] = g(k).value; });
+      ['outcome', 'resigned', 'date_ok', 'new_date', 'other_offer', 'still_there', 'note'].forEach(function (k) { if (g(k)) o[k] = g(k).value; });
       var r = await req('POST', url + f.getAttribute('data-call') + '/result', o);
       if (r && r.ok) return done(r);
       b.disabled = false; f.querySelector('[data-f]').textContent = (r && r.error) || 'Could not save. Please try again.';
@@ -119,17 +119,17 @@
   }
   function said(c) {
     return [c.result, { yes: 'resignation given', no: 'resignation not given' }[c.resigned], { yes: 'date is right', no: 'date is not right' }[c.date_ok], c.said_date && 'says ' + day(c.said_date),
-      { none: 'no other offer', counter: 'counter offer', other: 'another offer' }[c.other_offer], c.note].filter(Boolean).join(', ');
+      { none: 'no other offer', counter: 'counter offer', other: 'another offer' }[c.other_offer], { yes: 'still works there', no: 'does not work there any more' }[c.still_there], c.note].filter(Boolean).join(', ');
   }
   function joiner(p) {
     var n = p.next_call, done = p.calls.filter(function (c) { return c.status === 'done'; }).reverse(), next = p.calls.filter(function (c) { return c.status !== 'done' && c.status !== 'missed'; }), missed = p.calls.length - done.length - next.length;
     return '<div class="ra-s" data-id="' + p.id + '" style="overflow-wrap:anywhere"><div class="ra-line"><b>' + h(p.name) + '</b>' + p.risks.map(function (r) { return tag(r, 'warn'); }).join('') + '</div>'
       + '<div class="ra-sub">' + h(p.job) + (p.caller ? '. Calls by ' + h(p.caller) : '') + (p.phone ? '. <a href="tel:' + h(p.phone.replace(/[^\d+]/g, '')) + '">' + h(p.phone) + '</a>' : '') + '</div>'
-      + '<div class="ra-res">Offer ' + h(day(p.offer_date)) + ' &rarr; joining ' + (p.joining_date ? '<b>' + h(day(p.joining_date)) + '</b>' : tag('No joining date', 'warn')) + '</div>'
+      + '<div class="ra-res">' + (p.joined ? 'Joined on ' : 'Offer ' + h(day(p.offer_date)) + ' &rarr; joining ') + (p.joining_date ? '<b>' + h(day(p.joining_date)) + '</b>' : tag('No joining date', 'warn')) + '</div>'
       + (p.need === 'did they join' ? '<div class="ra-res">' + tag('Check', 'warn') + ' Did they join? Answer it under Waiting.</div>' : '')
       + (next.length ? '<div class="ra-res">Calls: ' + next.map(function (c) { return '<span title="' + h(c.why) + '">' + h(day(c.date)) + '</span>' + (LATE[c.status] ? ' ' + tag(c.status, 'warn') : ''); }).join(', ') + '</div>' : '')
       + done.map(function (c) { return '<div class="ra-sub">' + h(day(c.done_at)) + ': ' + h(said(c)) + ' <button class="btn btn-o" style="padding:2px 8px;font-size:12px" data-m="fix" data-c="' + c.call_id + '">Correct</button></div>'; }).join('') + (missed ? '<div class="ra-sub">Calls missed: ' + missed + '</div>' : '')
-      + '<div class="ra-btns">' + (n ? btn('result', 'Save a call result', !!LATE[n.status]) : '') + btn('edit', p.joining_date ? 'Change dates or caller' : 'Set the joining date', !p.joining_date) + '</div><div data-slot></div></div>';
+      + '<div class="ra-btns">' + (n ? btn('result', 'Save a call result', !!LATE[n.status]) : '') + (p.joined ? '' : btn('edit', p.joining_date ? 'Change dates or caller' : 'Set the joining date', !p.joining_date)) + '</div><div data-slot></div></div>';
   }
   async function drawJoining(page, st, say) {
     var got = await Promise.all([req('GET', '/ma/joining?view=' + st.show + '&offset=' + (st.offset || 0)), req('GET', '/ma/points?view=waiting')]), d = got[0], w = got[1] || {};
@@ -142,7 +142,7 @@
     else page.innerHTML = top + '<div class="ra-card"><div class="ra-top"><div class="ra-btns" style="margin:0">' + [['all', 'All'], ['today', 'Due now'], ['risks', 'Risks']].map(function (v) { return '<button class="btn ' + (v[0] === st.show ? 'btn-g' : 'btn-o') + '" data-m="show" data-v="' + v[0] + '">' + v[1] + ' (' + d.counts[v[0]] + ')</button>'; }).join('') + '</div><div>' + who + '</div></div>'
         + '<div class="ra-err" data-top role="alert">' + h(say || '') + '</div>' + (d.people.map(joiner).join('') || '<div class="ra-sub" style="padding:10px 0">Nobody here. A person appears when the stage is Placed (offer accepted).</div>')
         + (d.total > 25 ? '<div class="ra-btns"><button class="btn btn-o" data-m="prev"' + (st.offset ? '' : ' disabled') + '>Previous</button><button class="btn btn-o" data-m="next"' + (d.next_offset ? '' : ' disabled') + '>Next</button></div>' : '')
-        + '<div class="ra-btns" style="margin-top:14px">' + btn('stop', 'Switch off') + '</div></div>';
+        + '<div class="ra-btns" style="margin-top:14px">' + btn('after', d.after_calls ? 'Stop the calls after joining' : 'Also call 30 and 60 days after joining') + btn('stop', 'Switch off') + '</div></div>';
     async function set(o) { var r = await req('POST', '/ma/joining/settings', o); drawJoining(page, st, r && r.ok ? '' : (r && r.error) || 'Could not save. Please try again.'); }
     page.querySelector('[data-caller]').onchange = function () { if (d.on) set({ caller_id: +this.value }); };
     page.onclick = async function (e) {
@@ -152,10 +152,11 @@
       if (a === 'show') return drawJoining(page, { show: b.getAttribute('data-v') });
       if (a === 'prev' || a === 'next') return drawJoining(page, { show: st.show, offset: Math.max(0, (st.offset || 0) + (a === 'next' ? 25 : -25)) });
       if (a === 'start') { b.disabled = true; return set({ on: true, caller_id: +page.querySelector('[data-caller]').value }); }
+      if (a === 'after') { b.disabled = true; return set({ after_calls: !d.after_calls }); }
       if (a === 'stop') { if (b.getAttribute('data-sure')) { b.disabled = true; return set({ on: false }); } b.setAttribute('data-sure', 1); b.textContent = 'Really stop all planned calls?'; return; }
       if (a === 'close') { slot.innerHTML = ''; return; }
       if (a === 'result' || a === 'fix') {
-        slot.innerHTML = resultForm(a === 'fix' ? p.calls.filter(function (c) { return c.call_id === +b.getAttribute('data-c'); })[0] : p.next_call);
+        slot.innerHTML = resultForm(a === 'fix' ? p.calls.filter(function (c) { return c.call_id === +b.getAttribute('data-c'); })[0] : p.next_call, p.joined);
         return wire(slot, '/ma/joining/calls/', function () { drawJoining(page, st); });
       }
       if (a === 'edit') {
@@ -172,6 +173,68 @@
     };
   }
 
+  // ── Money after joining ───────────────────────────────────────────────────
+  function rupees(n) { return '\u20b9' + Math.round(n || 0).toLocaleString('en-IN'); }
+  function assumed(x) { return x.terms ? '<div class="ra-sub">' + tag('Assumed') + ' ' + h(x.terms.charAt(0).toUpperCase() + x.terms.slice(1)) + '. <button class="btn btn-o" style="padding:2px 8px;font-size:12px" data-m="terms" data-c="' + h(x.client) + '">Save terms</button></div>' : ''; }
+  var MONEY = {
+    invoice: function (x) {
+      return '<div class="ra-line"><b>' + h(x.name) + '</b>' + (x.check ? tag('Check the stage', 'warn') : '') + '</div><div class="ra-sub">' + h(x.job) + '</div><div class="ra-res">Joining date ' + (x.joining_date === 'not saved' ? tag('Not saved', 'warn') : h(day(x.joining_date)) + '. Make the invoice on <b>' + h(day(x.invoice_on)) + '</b>')
+        + (x.expected_fee ? '. Expected fee ' + rupees(x.expected_fee) : '') + '</div>' + (x.check ? '<div class="ra-res">' + h(x.check) + '</div>' : '') + assumed(x) + '<div class="ra-btns"><button class="btn btn-o" data-m="noinv" data-c="' + x.candidate_id + '">No invoice needed</button></div>';
+    },
+    payments: function (x) {
+      return '<div class="ra-line"><b>' + h(x.client) + '</b>' + tag(x.overdue_days ? 'Overdue by ' + x.overdue_days + (x.overdue_days === 1 ? ' day' : ' days') : 'Due soon', 'warn') + '</div><div class="ra-res">Invoice ' + h(x.invoice) + ', ' + rupees(x.amount) + ' after TDS, due ' + h(day(x.due_date))
+        + (x.last_reminder ? '. Last reminder ' + h(day(x.last_reminder)) : '') + '</div>' + assumed(x);
+    },
+    guarantee: function (x) {
+      return '<div class="ra-line"><b>' + h(x.name) + '</b>' + (x.left ? tag('Has left', 'warn') : x.days_left <= 15 ? tag(x.days_left ? 'Ends in ' + x.days_left + (x.days_left === 1 ? ' day' : ' days') : 'Ends today', 'warn') : '') + '</div><div class="ra-sub">' + h(x.job) + '</div><div class="ra-res">Joined ' + h(day(x.joining_date)) + '. Guarantee ends <b>' + h(day(x.guarantee_ends)) + '</b></div>'
+        + (x.left ? '<div class="ra-res">' + h(x.left) + '</div>' : '') + assumed(x);
+    },
+    terms: function (x) {
+      var v = function (n, t) { return n == null ? 'not saved' : n + t; };
+      return '<div class="ra-line"><b>' + h(x.client) + '</b>' + (x.needed && x.missing.length ? tag('Terms not saved', 'warn') : '') + '</div><div class="ra-res">Payment: ' + v(x.payment_days, ' days') + '. Guarantee: ' + v(x.guarantee_days, ' days') + '. Invoice: '
+        + (x.invoice_after_days === 0 ? 'on the joining day' : v(x.invoice_after_days, ' days after joining')) + '</div><div class="ra-btns"><button class="btn btn-o" data-m="terms" data-c="' + h(x.client) + '">Change terms</button></div>';
+    }
+  };
+  var EMPTY = { invoice: 'Everybody who joined has an invoice.', payments: 'No invoice is overdue or due within 7 days.', guarantee: 'Nobody is inside a guarantee period.', terms: 'No clients yet.' };
+  async function drawMoney(page, st, say, off) {
+    var got = await Promise.all([req('GET', '/ma/money?view=' + st.show + '&offset=' + (st.offset || 0)), req('GET', '/ma/points?view=waiting')]), d = got[0], w = got[1] || {};
+    if (!d || !d.ok) { page.innerHTML = '<div class="ra-err">' + h((d && d.error) || 'Could not load this. Please try again.') + '</div>'; return; }
+    var c = d.counts, menu = [['invoice', 'To invoice', c.invoice], ['payments', 'Payments', c.overdue + c.due_soon], ['guarantee', 'Guarantee', c.guarantee], ['terms', 'Client terms', c.terms]];
+    page.innerHTML = tabs('money', { waiting: w.waiting, todo: w.todo }, w.last_read) + '<div class="ra-card"><div class="ra-btns" style="margin:0">' + menu.map(function (v) { return '<button class="btn ' + (v[0] === st.show ? 'btn-g' : 'btn-o') + '" data-m="show" data-v="' + v[0] + '">' + v[1] + (v[2] ? ' (' + v[2] + ')' : '') + '</button>'; }).join('') + '</div>'
+      + '<div class="ra-sub" style="padding:10px 0">' + (c.overdue ? c.overdue + (c.overdue === 1 ? ' invoice is' : ' invoices are') + ' overdue, ' + rupees(d.overdue_amount) + ' in all. ' : '') + 'The ATS never makes or sends an invoice by itself. <a href="#invoicing" data-m="inv">Open Invoicing</a>'
+      + (d.tasks_on ? '' : '<br>Tasks for the invoice and the guarantee start together with the joining calls (tab Joining, Start).') + '</div><div class="ra-err" data-top role="alert">' + h(say || '') + '</div>' + (off ? '<div class="ra-sub" role="status">Taken off the list. <button class="btn btn-o" style="padding:2px 8px;font-size:12px" data-m="undoinv" data-c="' + off + '">Undo</button></div>' : '')
+      + (d.rows.map(function (x) { return '<div class="ra-s" style="overflow-wrap:anywhere">' + MONEY[st.show](x) + '<div data-slot></div></div>'; }).join('') || '<div class="ra-sub">' + EMPTY[st.show] + '</div>')
+      + (d.total > 25 ? '<div class="ra-btns"><button class="btn btn-o" data-m="prev"' + (st.offset ? '' : ' disabled') + '>Previous</button><button class="btn btn-o" data-m="next"' + (d.next_offset ? '' : ' disabled') + '>Next</button></div>' : '') + '</div>';
+    page.onclick = async function (e) {
+      var b = e.target.closest('[data-m]'); if (!b) return;
+      var a = b.getAttribute('data-m'), box = b.closest('.ra-s'), slot = box && box.querySelector('[data-slot]'), r;
+      if (a === 'view') return draw(page, { view: b.getAttribute('data-v') });
+      if (a === 'show') return drawMoney(page, { show: b.getAttribute('data-v') });
+      if (a === 'prev' || a === 'next') return drawMoney(page, { show: st.show, offset: Math.max(0, (st.offset || 0) + (a === 'next' ? 25 : -25)) });
+      if (a === 'inv') { e.preventDefault(); if (typeof openInvoicing === 'function') openInvoicing(); return; }
+      if (a === 'close') { slot.innerHTML = ''; return; }
+      if (a === 'noinv') {
+        if (!b.getAttribute('data-sure')) { b.setAttribute('data-sure', 1); b.textContent = 'Really take this person off the list?'; return; }
+        b.disabled = true; r = await req('POST', '/ma/money/people/' + b.getAttribute('data-c'), { no_invoice: true });
+        return drawMoney(page, st, r && r.ok ? '' : (r && r.error) || 'Could not save. Please try again.', r && r.ok ? b.getAttribute('data-c') : 0);
+      }
+      if (a === 'undoinv') { b.disabled = true; r = await req('POST', '/ma/money/people/' + b.getAttribute('data-c'), { no_invoice: false }); return drawMoney(page, st, r && r.ok ? '' : (r && r.error) || 'Could not save. Please try again.'); }
+      if (a === 'terms') {
+        var name = b.getAttribute('data-c'), x = d.saved_terms[name] || {}, g = d.general;
+        var num = function (k, t, low, high) { return fld(t, '<input type="number" inputmode="numeric" min="' + low + '" max="' + high + '" data-k="' + k + '" value="' + (x[k] == null ? '' : x[k]) + '" placeholder="Not saved, general setting: ' + g[k] + '" ' + FULL + '>'); };
+        slot.innerHTML = '<form class="ra-form" style="grid-template-columns:minmax(0,1fr)"><b>Terms of ' + h(name) + '</b>' + num('payment_days', 'Client pays within (days after the invoice)', 1, 180) + num('guarantee_days', 'Guarantee (days after joining)', 1, 365) + num('invoice_after_days', 'Make the invoice (days after joining, 0 = on the joining day)', 0, 180)
+          + '<div class="ra-sub">Payment days are the same as in Finance. A due date written on an invoice always counts first.</div><div class="ra-btns"><button class="btn btn-g" type="submit">Save terms</button>' + btn('close', 'Cancel') + '</div><div class="ra-err" data-f role="alert"></div></form>';
+        var f = slot.querySelector('form');
+        f.onsubmit = async function (ev) {
+          ev.preventDefault();
+          var o = { client: name }; f.querySelectorAll('[data-k]').forEach(function (i) { o[i.getAttribute('data-k')] = i.value; });
+          var s = await req('POST', '/ma/money/terms', o);
+          if (s && s.ok) drawMoney(page, st); else f.querySelector('[data-f]').textContent = (s && s.error) || 'Could not save. Please try again.';
+        };
+      }
+    };
+  }
+
   // a team member: only the calls assigned to them
   async function drawMine(page, offset, say) {
     var d = await req('GET', '/joining-calls?offset=' + (offset || 0));
@@ -179,14 +242,15 @@
       + (!d || !d.ok ? '<div class="ra-err">' + h((d && d.error) || 'Could not load this. Please try again.') + '</div>'
         : '<div class="ra-sub" role="status">' + h(say || '') + '</div>' + (d.calls.map(function (c) {
           return '<div class="ra-s" data-id="' + c.call_id + '" style="overflow-wrap:anywhere"><div class="ra-line"><b>' + h(c.name) + '</b>' + (LATE[c.status] ? tag(c.status, 'warn') : '') + '</div><div class="ra-sub">' + h(c.job) + (c.phone ? '. <a href="tel:' + h(c.phone.replace(/[^\d+]/g, '')) + '">' + h(c.phone) + '</a>' : '') + '</div>'
-            + '<div class="ra-res">Call on ' + h(day(c.date)) + ' (' + h(c.why.toLowerCase()) + '). Joining ' + (c.joining_date ? h(day(c.joining_date)) : 'date not saved') + '</div><div class="ra-btns">' + btn('result', 'Save the result', !!LATE[c.status]) + '</div><div data-slot></div></div>'; }).join('') || '<div class="ra-sub" style="padding:10px 0">No joining calls for you.</div>')
+            + '<div class="ra-res">Call on ' + h(day(c.date)) + ' (' + h(c.why.toLowerCase()) + '). ' + (c.joined ? 'Joined on ' : 'Joining ') + (c.joining_date ? h(day(c.joining_date)) : 'date not saved') + '</div><div class="ra-btns">' + btn('result', 'Save the result', !!LATE[c.status]) + '</div><div data-slot></div></div>'; }).join('') || '<div class="ra-sub" style="padding:10px 0">No joining calls for you.</div>')
         + (d.total > 25 ? '<div class="ra-btns">' + (offset ? btn('prev', 'Previous') : '') + (d.next_offset ? btn('next', 'Next') : '') + '</div>' : '')) + '</div>';
     page.onclick = function (e) {
       var b = e.target.closest('[data-m]'); if (!b) return;
       var a = b.getAttribute('data-m'), el = b.closest('[data-id]'), slot = el && el.querySelector('[data-slot]');
       if (a === 'prev' || a === 'next') return drawMine(page, Math.max(0, (offset || 0) + (a === 'next' ? 25 : -25)));
       if (a === 'close') { slot.innerHTML = ''; return; }
-      slot.innerHTML = resultForm(d.calls.filter(function (c) { return c.call_id === +el.getAttribute('data-id'); })[0]);
+      var c0 = d.calls.filter(function (c) { return c.call_id === +el.getAttribute('data-id'); })[0];
+      slot.innerHTML = resultForm(c0, c0.joined);
       wire(slot, '/joining-calls/', function (r) { drawMine(page, offset, 'Saved.' + (r.note ? ' ' + r.note : '')); });
     };
   }
@@ -201,6 +265,7 @@
 
   async function draw(page, st) {
     if (st.view === 'limits') return drawLimits(page);
+    if (st.view === 'money') return drawMoney(page, { show: 'invoice' });
     if (st.view === 'joining') return drawJoining(page, { show: 'all' });
     var d = await req('GET', '/ma/points?view=' + st.view + '&offset=' + (st.offset || 0) + '&q=' + encodeURIComponent(st.q || ''));
     if (!d || !d.ok) { page.innerHTML = '<div class="ra-err">' + h((d && d.error) || 'Could not load this. Please try again.') + '</div>'; return; }
