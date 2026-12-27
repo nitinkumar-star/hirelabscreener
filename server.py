@@ -21646,6 +21646,23 @@ def list_interviews(cid):
     return jsonify({'ok': True, 'interviews': out})
 
 
+def insert_interview(conn, cid, mandate_id, company_id, f, extra=None, iv_user=None, iv_contact=None):
+    """Save one interview and move the candidate to Interview Inprocess. The caller
+    checks ownership and commits. Also used by modules/ma_points.py."""
+    cur = conn.cursor()
+    cur.execute(
+        'INSERT INTO interviews (candidate_id,mandate_id,owner_id,round_name,mode,location,interviewer,scheduled_at,status,created_at) '
+        'VALUES (?,?,?,?,?,?,?,?,?,?)',
+        (cid, mandate_id, company_id, f['round_name'], f.get('mode') or '', f.get('location') or '', f.get('interviewer') or '', f['scheduled_at'], 'scheduled', ts()))
+    iid = cur.lastrowid
+    _apply_interview_extras(conn, iid, extra, iv_user, iv_contact)
+    # Auto-move to Interview Inprocess stage
+    conn.execute('UPDATE candidates SET stage=?, updated_at=? WHERE id=?', ('Interview Inprocess', ts(), cid))
+    conn.execute('INSERT INTO stage_history (candidate_id,from_stage,to_stage,note,created_at) VALUES (?,?,?,?,?)',
+                 (cid, '', 'Interview Inprocess', '%s scheduled' % f['round_name'], ts()))
+    return iid
+
+
 @app.route('/api/candidates/<int:cid>/interviews', methods=['POST'])
 @login_required
 def create_interview(cid):
@@ -21687,17 +21704,8 @@ def create_interview(cid):
     if not ok:
         conn.close(); return jsonify({'error': err}), 400
 
-    cur = conn.cursor()
-    cur.execute(
-        'INSERT INTO interviews (candidate_id,mandate_id,owner_id,round_name,mode,location,interviewer,scheduled_at,status,created_at) '
-        'VALUES (?,?,?,?,?,?,?,?,?,?)',
-        (cid, c['mandate_id'], company_id, round_name, mode, location, interviewer, scheduled_at, 'scheduled', ts()))
-    iid = cur.lastrowid
-    _apply_interview_extras(conn, iid, extra, iv_user, iv_contact)
-    # Auto-move to Interview Inprocess stage
-    conn.execute('UPDATE candidates SET stage=?, updated_at=? WHERE id=?', ('Interview Inprocess', ts(), cid))
-    conn.execute('INSERT INTO stage_history (candidate_id,from_stage,to_stage,note,created_at) VALUES (?,?,?,?,?)',
-                 (cid, '', 'Interview Inprocess', f'{round_name} scheduled', ts()))
+    iid = insert_interview(conn, cid, c['mandate_id'], company_id, {'round_name': round_name, 'mode': mode, 'location': location,
+                                                                    'interviewer': interviewer, 'scheduled_at': scheduled_at}, extra, iv_user, iv_contact)
     conn.commit(); conn.close()
     # Nice human date for the journey
     try:
@@ -21707,6 +21715,14 @@ def create_interview(cid):
         nice = scheduled_at
     log_candidate_event(cid, 'note', f'Interview scheduled — {round_name}: {nice}' + (f' ({mode})' if mode else ''))
     return jsonify({'ok': True, 'id': iid})
+
+
+def write_interview_result(conn, iid, status, result):
+    """Save a result; a planned interview becomes completed, a cancelled one stays so. The caller commits."""
+    cur_status = (status or 'scheduled')
+    new_status = 'completed' if cur_status in ('scheduled', 'rescheduled') else cur_status
+    conn.execute('UPDATE interviews SET status=?, result=? WHERE id=?', (new_status, result, iid))
+    return new_status
 
 
 @app.route('/api/interviews/<int:iid>/result', methods=['POST'])
@@ -21737,9 +21753,7 @@ def interview_result(iid):
                       (iid,)).fetchone()
     if not iv:
         conn.close(); return jsonify({'error': 'Interview not found'}), 404
-    cur_status = (iv['status'] or 'scheduled')
-    new_status = 'completed' if cur_status in ('scheduled', 'rescheduled') else cur_status
-    conn.execute('UPDATE interviews SET status=?, result=? WHERE id=?', (new_status, result, iid))
+    new_status = write_interview_result(conn, iid, iv['status'], result)
     conn.commit(); conn.close()
     if result:
         label = INTERVIEW_RESULT_LABELS.get(result, result)
@@ -22907,6 +22921,42 @@ def update_candidate(cid):
     conn.close()
     return jsonify({'ok': True})
 
+def apply_stage_move(conn, cid, d, old_stage):
+    """Move one candidate, with history and an optional reason. The caller checks
+    ownership and commits. ValueError: a bad reason, nothing was written.
+    Also used by modules/ma_points.py."""
+    # keep_stage=true means just add a note to history without changing stage
+    keep_stage = d.get('keep_stage', False)
+    new_stage = old_stage if keep_stage else d.get('stage', old_stage)
+    # Insight Wave 1 (modules/insight_capture.py): an OPTIONAL reason for a
+    # negative move. Callers that send no reason behave exactly as before; a bad
+    # reason is refused before anything is written.
+    _icap, _rsn = None, None
+    if not keep_stage and str(d.get('reason_code') or '').strip():
+        try:
+            from modules import insight_capture as _icap
+        except Exception:
+            _icap = None              # module rolled back: the move goes ahead without a reason
+        if _icap is not None:
+            try:
+                _icap.validate_reason(new_stage, d.get('reason_code'), d.get('client_feedback'))
+                _rsn = d
+            except ValueError as _e:
+                raise ValueError(str(_e))
+    _note = d.get('note', '')
+    if _rsn is not None:
+        _note = ((_note + ' · ') if _note else '') + _icap.reason_note(new_stage, d.get('reason_code'), d.get('reason_detail'))
+    if not keep_stage:
+        conn.execute('UPDATE candidates SET stage=?,updated_at=? WHERE id=?', (new_stage, ts(), cid))
+    conn.execute('INSERT INTO stage_history (candidate_id,from_stage,to_stage,note,created_at) VALUES (?,?,?,?,?)',
+                 (cid, old_stage, new_stage, _note, ts()))
+    if _rsn is not None:
+        _m = conn.execute('SELECT mandate_id FROM candidates WHERE id=?', (cid,)).fetchone()
+        _icap.record_reason(conn, effective_company_id(), cid, _m['mandate_id'] if _m else 0, new_stage,
+                            d.get('reason_code'), d.get('reason_detail'), d.get('client_feedback'),
+                            'bulk' if d.get('reason_source') == 'bulk' else 'manual', real_user_id() or 0)
+
+
 @app.route('/api/candidates/<int:cid>/stage', methods=['POST'])
 @login_required
 def move_stage(cid):
@@ -22927,37 +22977,10 @@ def move_stage(cid):
         conn.close(); return jsonify({'error': 'Not found'}), 404
     r = conn.execute('SELECT stage FROM candidates WHERE id=?', (cid,)).fetchone()
     if not r: conn.close(); return jsonify({'error': 'Not found'}), 404
-    old_stage = r['stage']
-    # keep_stage=true means just add a note to history without changing stage
-    keep_stage = d.get('keep_stage', False)
-    new_stage = old_stage if keep_stage else d.get('stage', old_stage)
-    # Insight Wave 1 (modules/insight_capture.py): an OPTIONAL reason for a
-    # negative move. Callers that send no reason behave exactly as before; a bad
-    # reason is refused before anything is written.
-    _icap, _rsn = None, None
-    if not keep_stage and str(d.get('reason_code') or '').strip():
-        try:
-            from modules import insight_capture as _icap
-        except Exception:
-            _icap = None              # module rolled back: the move goes ahead without a reason
-        if _icap is not None:
-            try:
-                _icap.validate_reason(new_stage, d.get('reason_code'), d.get('client_feedback'))
-                _rsn = d
-            except ValueError as _e:
-                conn.close(); return jsonify({'error': str(_e)}), 400
-    _note = d.get('note', '')
-    if _rsn is not None:
-        _note = ((_note + ' · ') if _note else '') + _icap.reason_note(new_stage, d.get('reason_code'), d.get('reason_detail'))
-    if not keep_stage:
-        conn.execute('UPDATE candidates SET stage=?,updated_at=? WHERE id=?', (new_stage, ts(), cid))
-    conn.execute('INSERT INTO stage_history (candidate_id,from_stage,to_stage,note,created_at) VALUES (?,?,?,?,?)',
-                 (cid, old_stage, new_stage, _note, ts()))
-    if _rsn is not None:
-        _m = conn.execute('SELECT mandate_id FROM candidates WHERE id=?', (cid,)).fetchone()
-        _icap.record_reason(conn, effective_company_id(), cid, _m['mandate_id'] if _m else 0, new_stage,
-                            d.get('reason_code'), d.get('reason_detail'), d.get('client_feedback'),
-                            'bulk' if d.get('reason_source') == 'bulk' else 'manual', real_user_id() or 0)
+    try:
+        apply_stage_move(conn, cid, d, r['stage'])
+    except ValueError as _e:
+        conn.close(); return jsonify({'error': str(_e)}), 400
     conn.commit(); conn.close()
     return jsonify({'ok': True})
 

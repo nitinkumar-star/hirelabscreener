@@ -310,7 +310,7 @@ W = ('POST', 'PUT', 'PATCH', 'DELETE')
 # their OWN mailbox there (server.py _box_uid scopes every query to them).
 _ADMIN_ONLY = [(ANY, r'^/api/(activity|audit|analytics|bd|billing|campaigns|command|crm|crm-link|'
                      r'expenses|export|import|invoices|movement|org|rme|rkg|users|freelancers|admin|ses|'
-                     r'vector|my-team|team|diag|companies|ra|sa(?!/missing-reasons/?$))(/|$)'),
+                     r'vector|my-team|team|diag|companies|ma|ra|sa(?!/missing-reasons/?$))(/|$)'),
                (ANY, r'^/api/email/(?!signature/?$)'),               # company mailbox setup / sync
                (W,   r'^/api/emailbox/rethread/?$'),                 # mailbox repair stays with admins
                (W,   r'^/api/email/signature/?$'),
