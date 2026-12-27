@@ -96,7 +96,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.19.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.20.0"}
 
 
 class ATSHTTPError(Exception):
@@ -886,9 +886,13 @@ def tool_ma_read_joining_calls(view: str = "today", offset: int = 0):
     return out
 
 
-def tool_ma_save_call_result(call_id: int, name: str, outcome: str, user_words: str, resigned: str = "", date_ok: str = "", new_date: str = "", other_offer: str = "", note: str = ""):
+def tool_ma_save_call_result(call_id: int, name: str, outcome: str, user_words: str, resigned: str = "", date_ok: str = "", new_date: str = "", other_offer: str = "", note: str = "", still_there: str = ""):
     return _ra("POST", "/api/ma/joining/calls/%d/result" % int(call_id), payload={"name": name, "outcome": outcome, "user_words": user_words, "resigned": resigned, "date_ok": date_ok,
-                                                                                 "new_date": new_date, "other_offer": other_offer, "note": note})
+                                                                                 "new_date": new_date, "other_offer": other_offer, "note": note, "still_there": still_there})
+
+
+def tool_ma_read_money_points(view: str = "now", offset: int = 0):
+    return _ra("GET", "/api/ma/money", params={"view": view, "offset": offset})
 
 
 # ── Tool registry (name -> schema + handler). Descriptions double as the
@@ -1605,7 +1609,7 @@ TOOLS = [
     {
         "name": "ma_read_today",
         "description": ("Memory Agent: the short daily read. Points waiting for the user (most important first), approved things the user still has to do, today's interviews, past "
-                        "interviews without a result, people with the client and days waiting, joinings with a call due or a risk, and active jobs with days without movement and whose move it is. read_from: read "
+                        "interviews without a result, people with the client and days waiting, joinings with a call due or a risk, money points (invoices, payments, guarantee), and active jobs with days without movement and whose move it is. read_from: read "
                         "the client e-mails from this time on. as_of: send it back as run_as_of in ma_add_points. left_out says how many rows did not fit. Never call a job "
                         "stalled. Company admins only. Source: GET /api/ma/today."),
         "handler": tool_ma_read_today,
@@ -1699,6 +1703,16 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"view": {"type": "string", "enum": ["today", "risks", "all"]}, "offset": {"type": "integer"}}},
     },
     {
+        "name": "ma_read_money_points",
+        "description": ("Memory Agent: money after joining. Joined people without an invoice (invoice_on = the day to make it), invoices due within 7 days and overdue, guarantee periods that end within 15 days "
+                        "or where the person has left, and clients without saved terms. A row with 'terms' uses the general setting as an assumption: say so to the user. check: the joining day has passed "
+                        "but the stage is not Joined. view now gives the first 10 of each; invoice, payments, guarantee and terms give all, 25 per page. Read only: invoices are made and sent by the user "
+                        "in the ATS, never from here. Company admins only. Source: GET /api/ma/money."),
+        "handler": tool_ma_read_money_points,
+        "annotations": {"title": "Read money points", "readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {"view": {"type": "string", "enum": ["now", "invoice", "payments", "guarantee", "terms"]}, "offset": {"type": "integer"}}},
+    },
+    {
         "name": "ma_save_call_result",
         "description": ("Memory Agent: save what the USER told you about a joining call they made. Only facts the user said in this conversation; leave a field empty when they did not say it, "
                         "never guess. name must be the person of that call. A new joining date is not written: it becomes a point (MA-number) that waits for the user's yes. "
@@ -1709,7 +1723,8 @@ TOOLS = [
             "call_id": {"type": "integer", "description": "call_id from ma_read_joining_calls."}, "name": {"type": "string", "description": "The candidate, as shown there."},
             "outcome": {"type": "string", "enum": ["spoke", "no_answer"]}, "resigned": {"type": "string", "enum": ["", "yes", "no"], "description": "Resignation given at the present employer."},
             "date_ok": {"type": "string", "enum": ["", "yes", "no"], "description": "Is the saved joining date still right."}, "new_date": {"type": "string", "description": "With date_ok no: the new date, 2027-03-16."},
-            "other_offer": {"type": "string", "enum": ["", "none", "counter", "other"]}, "note": {"type": "string", "description": "At most 300 characters, no salary or phone."},
+            "other_offer": {"type": "string", "enum": ["", "none", "counter", "other"]}, "still_there": {"type": "string", "enum": ["", "yes", "no"], "description": "Only for a call after joining (joined true): does the person still work there."},
+            "note": {"type": "string", "description": "At most 300 characters, no salary or phone."},
             "user_words": {"type": "string", "description": "What the user said, word for word."}}, "required": ["call_id", "name", "outcome", "user_words"]},
     },
     {

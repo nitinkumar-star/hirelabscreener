@@ -272,8 +272,8 @@ def reminder_scope_sql(alias='r'):
     inner, params = candidate_id_scope_sql(f'{alias}.candidate_id')
     return (f' AND (({inner[len(" AND "):]}) OR (COALESCE({alias}.candidate_id,0)=0 '
             f'AND COALESCE({alias}.created_by,0)=?) OR COALESCE({alias}.assigned_to,0)=?)'
-            # a joining call (modules/ma_joining.py) is seen only by the person who makes it
-            f" AND (COALESCE({alias}.auto_rule,'') NOT LIKE 'ma_join:%' OR COALESCE({alias}.assigned_to,0)=?)",
+            # a task of the Memory Agent (ma_joining.py, ma_money.py) is seen only by the person it is assigned to
+            f" AND (COALESCE({alias}.auto_rule,'') NOT LIKE 'ma_%' OR COALESCE({alias}.assigned_to,0)=?)",
             params + [su[0], su[0], su[0]])
 
 
@@ -465,7 +465,7 @@ def _obj_ok(conn, kind, ident, write, path):
         return False
     if kind == 'reminder' and int(r['a'] or 0) == su[0]:
         return True                                      # task assigned to this recruiter
-    if kind == 'reminder' and r['rule'].startswith('ma_join:'):
+    if kind == 'reminder' and r['rule'].startswith('ma_'):
         return False                                     # a joining call of somebody else
     if kind == 'reminder' and not r['c'] and not r['m']:
         return int(r['u'] or 0) == su[0]                 # own standalone task
