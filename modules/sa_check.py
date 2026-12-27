@@ -145,7 +145,7 @@ class Screening:
                 v = c.get('verdict') if c.get('verdict') in ('open', 'maybe', 'skip') else 'unknown'
                 pid = who.get((r['id'], i)) or -n                      # -n: this card could not be saved as a person
                 people[pid] = {'pid': pid, 'n': n, 'run': r['id'], 'no': i, 'name': redact(' '.join(str(c.get('name') or '').split()))[:80], 'verdict': v, 'score': c.get('score'),
-                               'reason': c.get('reason') or '', 'dupe': c.get('dupe') or '', 'class': cf.company_class(text, lists)[0] if cur else ''}
+                               'reason': c.get('reason') or '', 'dupe': c.get('dupe') or '', 'class': cf.company_class(text, lists)[0] if cur else '', 'gone': bool(c.get('deleted'))}
         self.cards, self.people = n, people
         self.by_n = {p['n']: p for p in people.values()}
         self.checks = {r['person_id']: r for r in conn.execute('SELECT * FROM sa_checks WHERE company_id=? AND group_id=?', (co, gid))}
@@ -167,7 +167,7 @@ class Screening:
             if v == 'skip' and NEAR_MAYBE <= s < cf.MAYBE_AT:
                 out.append('near_maybe')
             return out
-        got = [(p, why(p)) for p in self.people.values()]
+        got = [(p, why(p)) for p in self.people.values() if not p['gone']]
         rest = [p for p, w in got if not w and p['verdict'] == 'skip']
         rest.sort(key=lambda p: hashlib.sha1(('%s:%s' % (self.gid, p['pid'])).encode()).hexdigest())   # mixed, but the same each time
         got = [x for x in got if x[1]] + [(p, ['random']) for p in rest[:RANDOM_SKIPS]]
@@ -183,6 +183,8 @@ class Screening:
         if not p:
             raise Bad('Card number %s is not in this screening, or it is an older card of a person who is there twice. Read the check list again.'
                       % (item.get('n') if isinstance(item, dict) else item))
+        if p['gone']:
+            raise Bad('Card %d belongs to a person who was deleted.' % p['n'], 410)
         if p['pid'] < 0:
             raise Bad('Card %d is still being saved. Try again in a few minutes.' % p['n'], 409)
         return p
@@ -255,7 +257,7 @@ def _tag_line(t):
         return ''
     ai = t['ai_says']
     return '; '.join([t['function_name'], ', '.join(t['product_names']), 'in the talent map' if t['in_map'] else 'not in the talent map']
-                     + (['check tag, a guess from the key skills'] if t['guess'] else [])
+                     + (['check tag, a guess ' + ('from the key skills' if t['function_from'] == 'skills' else 'by the AI')] if t['guess'] else [])
                      + (['check tag, the AI says: ' + ', '.join([ai['function'] or 'not clear'] + ai['products'])] if ai else []))
 
 
@@ -443,7 +445,7 @@ def _cv_list(conn, co, sc):
     """The latest list, with what happened: opened (marked, downloaded, or the CV is in the ATS)."""
     rows = conn.execute('SELECT * FROM sa_cv_list WHERE company_id=? AND group_id=? AND list_no=(SELECT MAX(list_no) FROM sa_cv_list WHERE company_id=? AND group_id=?) ORDER BY position',
                         (co, sc.gid, co, sc.gid)).fetchall()
-    rows = [(r, sc.people[r['person_id']]) for r in rows if r['person_id'] in sc.people]
+    rows = [(r, sc.people[r['person_id']]) for r in rows if r['person_id'] in sc.people and not sc.people[r['person_id']]['gone']]
     if not rows:
         return []
     from modules.screen_feedback import MAX_TEXT, card_hash
@@ -616,7 +618,7 @@ def for_mandate(conn, co, mid):
     ats = _in_ats(conn, co, mid, cards)
     wrong = []
     for pid, c in sc.checks.items():
-        if c['opinion'] == 'wrong_skip' and pid in sc.people:
+        if c['opinion'] == 'wrong_skip' and pid in sc.people and not sc.people[pid]['gone']:
             p = sc.people[pid]
             f = _facts(sc, p, sc.card(p))
             wrong.append(dict({k: f[k] for k in ('n', 'name', 'title', 'company', 'no_current_job', 'experience', 'ctc', 'city', 'verdict', 'score', 'ai_reason')}, reason=c['reason'], decision=c['decision'],
