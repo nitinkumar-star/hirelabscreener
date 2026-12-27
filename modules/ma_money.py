@@ -190,11 +190,12 @@ def for_today(conn, co):
 def _clients(conn, co, terms, s, need):
     """Clients of the ATS and of the invoices, the ones that are needed now first."""
     names = {}
-    for sql in ("SELECT client FROM mandates WHERE owner_id=? AND COALESCE(client,'')<>'' ORDER BY id DESC", "SELECT buyer_name FROM invoices WHERE owner_id=? AND COALESCE(buyer_name,'')<>'' ORDER BY id DESC",
+    for sql in ("SELECT client FROM mandates WHERE owner_id=? AND COALESCE(client,'')<>'' AND COALESCE(status,'')<>'central' ORDER BY id DESC", "SELECT buyer_name FROM invoices WHERE owner_id=? AND COALESCE(buyer_name,'')<>'' ORDER BY id DESC",
                 "SELECT client FROM ma_client_terms WHERE company_id=? AND client<>''", "SELECT client_name FROM finance_client WHERE company_id=? AND COALESCE(client_name,'')<>''"):
         for r in conn.execute(sql, (co,)):
             names.setdefault(F.ckey(r[0]), r[0].strip())
-    names.pop('', None)
+    for k in ('', F.ckey(mp.POOL)):
+        names.pop(k, None)
     out = []
     for k, n in names.items():
         v = terms.saved(n)

@@ -96,7 +96,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.22.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.22.1"}
 
 
 class ATSHTTPError(Exception):

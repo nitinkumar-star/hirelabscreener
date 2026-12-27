@@ -179,3 +179,19 @@ def test_the_first_daily_read_of_a_month_names_the_reports(srv):
     assert d['client_reports_ready'] == {'month': '2027-01', 'clients': [C], 'more': 0}
     add(srv, run_as_of=d['as_of'])
     assert 'client_reports_ready' not in t()
+
+
+def test_the_candidate_pool_is_not_a_client(srv):
+    add_job = "INSERT INTO mandates (id, owner_id, client, role, status, created_at) VALUES (?,?,?,?,?,'2027-01-01')"
+    q(srv, add_job, 946191, CO, 'Central Database', 'Any', 'closed')                        # an old job with this client name
+    q(srv, add_job, 946192, CO, 'Own Agency', 'Central Database', 'central')                # the pool itself
+    try:
+        path(srv, 'Asha Verma', ('2027-01-05', S), mid=946191)
+        names = ok(cl(srv).get(R))['clients']
+        terms = [r['client'] for r in ok(cl(srv).get('/api/ma/money?view=terms'))['rows']]
+        for l in (names, ok(cl(srv).get('/api/ma/limits'))['clients'], terms):
+            assert C in l and 'Central Database' not in l and 'Own Agency' not in l
+        srv._day = '2027-02-02'
+        assert 'client_reports_ready' not in ok(cl(srv).get('/api/ma/today'))
+    finally:
+        q(srv, 'DELETE FROM mandates WHERE id IN (946191,946192)')
