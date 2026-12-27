@@ -304,7 +304,10 @@ def warnings(conn, co, p, now):
         a, b = _bucket(c['stage']), _bucket(to)
         if b == 'placed' and 'offer' in to.lower():
             b = 'offer'
-        if a in ('offer', 'placed'):
+        if _key(to) == 'joined' and a in ('offer', 'placed') and _key(c['stage']) != 'joined':
+            if (c['joining_date'] or '')[:10] > ts()[:10]:
+                out.append('The joining date is still to come: %s.' % c['joining_date'][:10])
+        elif a in ('offer', 'placed'):
             out.append('This person is already at %s.' % c['stage'])
         elif a == 'dropped' and b != 'dropped':
             out.append('This person is marked %s now.' % c['stage'])
@@ -400,8 +403,9 @@ def add_one(conn, co, d, via):
     return save_point(conn, co, via, typ, action, key, ids, mid, '' if c or not person else clean(d.get('name'), 80), choices, text, old, new, det, proof, cid)
 
 
-def save_point(conn, co, via, typ, action, key, ids, mid, who, choices, text, old, new, det, proof, cid=0):
-    """Save one checked point, unless the same thing was asked before. The caller holds the lock."""
+def save_point(conn, co, via, typ, action, key, ids, mid, who, choices, text, old, new, det, proof, cid=0, again=False):
+    """Save one checked point, unless the same thing was asked before. The caller holds the lock.
+    again: the caller knows that a closed point may be asked anew, such as for another joining date."""
     was = _same(conn, co, key, ids, mid)
     if was:
         num = label(was['number'])
@@ -410,7 +414,7 @@ def save_point(conn, co, via, typ, action, key, ids, mid, who, choices, text, ol
             if proof['source'] != 'ats' and not any(x.get('message_id') == proof['message_id'] and x.get('date') == proof['date'] for x in ps):
                 conn.execute('UPDATE ma_points SET proofs=? WHERE id=?', (json.dumps((ps + [proof])[-MAX_PROOFS:], ensure_ascii=False), was['id']))
             return {'result': {'Waiting': 'already waiting', 'Later': 'the admin said later', 'Approved': 'approved, the admin still has to do it'}[was['status']], 'saved': False, 'number': num}
-        again = was['status'] == 'Done' and action == 'none' and (was['done_at'] or '')[:10] <= _plus(-REPEAT_DAYS)
+        again = again or was['status'] == 'Done' and action == 'none' and (was['done_at'] or '')[:10] <= _plus(-REPEAT_DAYS)
         if not again and not _newer(proof, was):
             return {'result': 'closed before (%s) and there is no newer proof' % was['status'], 'saved': False, 'number': num}
     n = (conn.execute('SELECT MAX(number) FROM ma_points WHERE company_id=?', (co,)).fetchone()[0] or 0) + 1

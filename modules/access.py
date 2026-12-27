@@ -271,8 +271,10 @@ def reminder_scope_sql(alias='r'):
         return '', []
     inner, params = candidate_id_scope_sql(f'{alias}.candidate_id')
     return (f' AND (({inner[len(" AND "):]}) OR (COALESCE({alias}.candidate_id,0)=0 '
-            f'AND COALESCE({alias}.created_by,0)=?) OR COALESCE({alias}.assigned_to,0)=?)',
-            params + [su[0], su[0]])
+            f'AND COALESCE({alias}.created_by,0)=?) OR COALESCE({alias}.assigned_to,0)=?)'
+            # a joining call (modules/ma_joining.py) is seen only by the person who makes it
+            f" AND (COALESCE({alias}.auto_rule,'') NOT LIKE 'ma_join:%' OR COALESCE({alias}.assigned_to,0)=?)",
+            params + [su[0], su[0], su[0]])
 
 
 def can_see_mandate(conn, mid, write=False):
@@ -372,6 +374,7 @@ _NUMERIC_OK = [re.compile(p) for p in [
     r'^/api/chat/',                           # Team Chat: every route checks company + channel membership (modules/team_chat.py)
     r'^/api/academy/',                        # Academy: feedback only on the caller's own question, admin lists checked (modules/academy.py)
     r'^/api/interview-coord/',                # Interview Coordination: every route checks can_see_candidate (modules/interview_coord.py)
+    r'^/api/joining-calls/',                  # Joining calls: only calls assigned to the caller (modules/ma_joining.py)
     r'^/api/memory/',                         # Memory notes: every route checks note visibility / write rights (modules/memory.py)
 ]]
 _HAS_ID = re.compile(r'/\d+(/|$)')
@@ -390,7 +393,7 @@ _MATCH_CAND_OK = re.compile(r'^/api/match/mandate/\d+/(add|feedback)/?$')
 _RESOLVE_SQL = {
     'interview':  "SELECT i.mandate_id AS m, i.candidate_id AS c FROM interviews i WHERE i.id=? AND i.owner_id=?",
     'feedback':   "SELECT f.mandate_id AS m, f.candidate_id AS c FROM interview_feedback f WHERE f.id=? AND f.owner_id=?",
-    'reminder':   "SELECT r.mandate_id AS m, r.candidate_id AS c, COALESCE(r.created_by,0) AS u, COALESCE(r.assigned_to,0) AS a FROM reminders r WHERE r.id=? AND r.owner_id=?",
+    'reminder':   "SELECT r.mandate_id AS m, r.candidate_id AS c, COALESCE(r.created_by,0) AS u, COALESCE(r.assigned_to,0) AS a, COALESCE(r.auto_rule,'') AS rule FROM reminders r WHERE r.id=? AND r.owner_id=?",
     'submission': "SELECT s.mandate_id AS m, 0 AS c FROM submissions s WHERE s.id=? AND s.owner_id=?",
     'draft':      "SELECT d.mandate_id AS m, 0 AS c FROM submission_drafts d WHERE d.id=? AND d.owner_id=?",
     'offer':      "SELECT o.mandate_id AS m, o.candidate_id AS c FROM offers o WHERE o.id=? AND o.company_id=?",
@@ -462,6 +465,8 @@ def _obj_ok(conn, kind, ident, write, path):
         return False
     if kind == 'reminder' and int(r['a'] or 0) == su[0]:
         return True                                      # task assigned to this recruiter
+    if kind == 'reminder' and r['rule'].startswith('ma_join:'):
+        return False                                     # a joining call of somebody else
     if kind == 'reminder' and not r['c'] and not r['m']:
         return int(r['u'] or 0) == su[0]                 # own standalone task
     if r['m']:
