@@ -69,6 +69,7 @@
     if (!d || !d.ok) { box.innerHTML = '<div class="ra-h">Screening rules</div><div class="ra-err">' + h((d && d.error) || 'Could not load the rules.') + '</div>'; return; }
     box.innerHTML = '<div class="ra-h">Screening rules</div><div class="ra-sub">The screening AI reads the active rules by itself. ' + h(d.order) + '</div>'
       + '<div class="ra-err" data-msg role="alert">' + h(say || '') + '</div>'
+      + ((d.client_limits || []).length ? '<div class="ra-sec">Client limits' + (d.client_limits_on ? '' : ' (not checked yet: switch it on in MA Desk)') + '</div><div class="ra-sub">' + d.client_limits.map(h).join('<br>') + '</div>' : '')
       + d.suggestions.map(suggestionHtml).join('') + d.conflicts.map(conflictHtml).join('')
       + (d.conflicts_checked ? '' : '<div class="ra-btns"><button class="btn btn-o" data-rr="check">Check for conflicts</button><span class="ra-sub">The rules changed since the last check.</span></div>')
       + LV.map(function (l) { return levelHtml(d, l[0], l[1]); }).join('');

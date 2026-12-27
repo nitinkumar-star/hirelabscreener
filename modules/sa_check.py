@@ -135,6 +135,8 @@ class Screening:
             ra_people.save_people(conn, rid)
         who = {(s['run_id'], s['card_no']): s['person_id'] for s in conn.execute('SELECT run_id, card_no, person_id FROM ra_sightings WHERE company_id=? AND group_id=?', (co, gid))}
         lists, people, n = _companies(conn, co, self.m), {}, 0
+        from modules import ma_limits
+        limits = ma_limits.active(conn, co, self.m['client'])
         self.first_run = 0
         for r in conn.execute('SELECT id, cards FROM ext_screen_runs WHERE company_id=? AND group_id=? ORDER BY id', (co, gid)):
             self.first_run = self.first_run or r['id']
@@ -145,7 +147,7 @@ class Screening:
                 v = c.get('verdict') if c.get('verdict') in ('open', 'maybe', 'skip') else 'unknown'
                 pid = who.get((r['id'], i)) or -n                      # -n: this card could not be saved as a person
                 people[pid] = {'pid': pid, 'n': n, 'run': r['id'], 'no': i, 'name': redact(' '.join(str(c.get('name') or '').split()))[:80], 'verdict': v, 'score': c.get('score'),
-                               'reason': c.get('reason') or '', 'dupe': c.get('dupe') or '', 'class': cf.company_class(text, lists)[0] if cur else '', 'gone': bool(c.get('deleted'))}
+                               'reason': c.get('reason') or '', 'dupe': c.get('dupe') or '', 'class': 'avoid' if ma_limits.on_card(limits, text).get('client_limit') else cf.company_class(text, lists)[0] if cur else '', 'gone': bool(c.get('deleted'))}
         self.cards, self.people = n, people
         self.by_n = {p['n']: p for p in people.values()}
         self.checks = {r['person_id']: r for r in conn.execute('SELECT * FROM sa_checks WHERE company_id=? AND group_id=?', (co, gid))}

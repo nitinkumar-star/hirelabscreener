@@ -663,6 +663,10 @@ def screen_cards(conn, core, m, profiles, string_id=None):
     from modules.match_text import resolve_companies
     companies = resolve_companies(prof.get('companies'), m['client'] if 'client' in m.keys() else '')
     facts = {c['key']: cf.card_facts(c['text'], limits, companies) for c in clean}
+    from modules import ma_limits
+    client_limits = ma_limits.active(conn, m['owner_id'], m['client'] if 'client' in m.keys() else '')
+    for c in clean if client_limits else ():
+        facts[c['key']].update(ma_limits.on_card(client_limits, c['text']))
     system = SCREEN_PROMPT_V2.format(budget=budget_line(m), rules=ai_rules['text'], job=job_brief(core, m),
                                      breakdown=breakdown, past=past_decisions(conn, m['id']))
     from modules import sa_map

@@ -47,8 +47,8 @@ pages = Blueprint('ma_pages', __name__)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 TYPES = {'stage': 'Stage change', 'interview': 'Interview', 'feedback': 'Feedback waiting', 'reminder': 'Reminder to client', 'no_activity': 'Job with no activity',
-         'missing_data': 'Missing data', 'joining': 'Offer and joining', 'other': 'Other'}
-ACTIONS = ('stage', 'interview', 'interview_result', 'job_status', 'joining_date', 'none')
+         'missing_data': 'Missing data', 'joining': 'Offer and joining', 'client_limit': 'Client limit', 'other': 'Other'}
+ACTIONS = ('stage', 'interview', 'interview_result', 'job_status', 'joining_date', 'none')               # client_limit: only through modules/ma_limits.py
 SOURCES = {'email': 'E-mail', 'ats': 'ATS', 'admin': 'Your own words'}
 OPEN = ('Waiting', 'Later')
 RESULTS = ('pass', 'fail', 'hold')
@@ -264,6 +264,9 @@ def present(conn, co, action, cid, mid, det, new=''):
     """(what the ATS says now, as text; True when that already is the new value)."""
     if action == 'none':
         return '', False
+    if action == 'client_limit':
+        from modules import ma_limits
+        return ma_limits.now(conn, co, det)
     if action == 'job_status':
         r = conn.execute('SELECT status FROM mandates WHERE id=? AND owner_id=?', (mid, co)).fetchone()
         if not r or (r['status'] or '') == 'central':
@@ -362,8 +365,8 @@ def add_one(conn, co, d, via):
     if not isinstance(d, dict):
         raise Bad('A point must be an object.')
     typ, action = str(d.get('type') or '').strip().lower(), str(d.get('change') or 'none').strip().lower()
-    if typ not in TYPES:
-        raise Bad('type must be one of: %s.' % ', '.join(TYPES))
+    if typ not in TYPES or typ == 'client_limit':
+        raise Bad('type must be one of: %s.' % ', '.join(t for t in TYPES if t != 'client_limit'))
     if action not in ACTIONS:
         raise Bad('change must be one of: %s.' % ', '.join(ACTIONS))
     text = clean(d.get('text'), 240)
@@ -393,7 +396,13 @@ def add_one(conn, co, d, via):
     # for a point without a change, the type (and for Other the message or the words) says what it is about
     what = _key(new) + ('#%d' % det['interview_id'] if action == 'interview_result' else '') if action != 'none' else (proof['message_id'] or _key(text)) if typ == 'other' else ''
     key = '|'.join((action if action != 'none' else typ, what))[:300]
-    was = _same(conn, co, key, {cid} if cid else {x['id'] for x in choices}, mid)
+    ids = {cid} if cid else {x['id'] for x in choices}
+    return save_point(conn, co, via, typ, action, key, ids, mid, '' if c or not person else clean(d.get('name'), 80), choices, text, old, new, det, proof, cid)
+
+
+def save_point(conn, co, via, typ, action, key, ids, mid, who, choices, text, old, new, det, proof, cid=0):
+    """Save one checked point, unless the same thing was asked before. The caller holds the lock."""
+    was = _same(conn, co, key, ids, mid)
     if was:
         num = label(was['number'])
         if was['status'] in OPEN + ('Approved',):
@@ -407,7 +416,7 @@ def add_one(conn, co, d, via):
     n = (conn.execute('SELECT MAX(number) FROM ma_points WHERE company_id=?', (co,)).fetchone()[0] or 0) + 1
     pid = conn.execute('INSERT INTO ma_points (company_id, number, type, action, same_key, candidate_id, mandate_id, who, choices, text, old_value, new_value, details, proofs, created_by, via, created_at) '
                        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                       (co, n, typ, action, key, cid, mid, '' if c or not person else clean(d.get('name'), 80), json.dumps([x['id'] for x in choices]), text, old, new,
+                       (co, n, typ, action, key, cid, mid, who, json.dumps([x['id'] for x in choices]), text, old, new,
                         json.dumps(det, ensure_ascii=False), json.dumps([proof], ensure_ascii=False), int(real_user_id() or 0), via, ts())).lastrowid
     _log(conn, co, pid, 'asked', 'again, with newer proof than %s' % label(was['number']) if was else '', via=via)
     return dict({'result': 'saved', 'saved': True, 'number': label(n)}, **({'choose_from': [_choice(conn, co, x['id']) for x in choices]} if choices else {}))
@@ -441,7 +450,7 @@ def state(conn, co, p):
         return st, p['old_value']
     if st == 'Later' and p['later_date'] <= ts()[:10]:
         st = 'Waiting'
-    if p['action'] == 'none' or (not p['candidate_id'] and p['action'] != 'job_status'):
+    if p['action'] == 'none' or (not p['candidate_id'] and p['action'] not in ('job_status', 'client_limit')):
         return st, ''
     try:
         now, already = present(conn, co, p['action'], p['candidate_id'], p['mandate_id'], _js(p['details'], {}), p['new_value'])
@@ -580,7 +589,7 @@ def _last_move(conn, cid):
     return conn.execute("SELECT MAX(id) FROM stage_history WHERE candidate_id=? AND COALESCE(to_stage,'')<>'' AND COALESCE(from_stage,'')<>to_stage", (cid,)).fetchone()[0] or 0
 
 
-def _apply(conn, co, p):
+def _apply(conn, co, p, via):
     """Make the change of one point. Returns what is needed for Undo. No commit."""
     core, cid, det, new = _core(), p['candidate_id'], _js(p['details'], {}), p['new_value']
     pr = (_js(p['proofs'], []) or [{}])[-1]
@@ -598,6 +607,9 @@ def _apply(conn, co, p):
         iv = conn.execute('SELECT status, result FROM interviews WHERE id=? AND candidate_id=?', (det['interview_id'], cid)).fetchone()
         st = core.write_interview_result(conn, det['interview_id'], iv['status'], new)
         return {'old': iv['result'] or '', 'old_status': iv['status'] or 'scheduled', 'status': st, 'interview_id': det['interview_id']}
+    if p['action'] == 'client_limit':
+        from modules import ma_limits
+        return ma_limits.save(conn, co, det, pr, p['number'], via)
     if p['action'] == 'job_status':
         r = conn.execute('SELECT status FROM mandates WHERE id=? AND owner_id=?', (p['mandate_id'], co)).fetchone()
         conn.execute('UPDATE mandates SET status=? WHERE id=? AND owner_id=?', (new.lower(), p['mandate_id'], co))
@@ -696,7 +708,7 @@ def answer_one(conn, co, x, words, via):
     if warn and x.get('warnings_seen') is not True:
         conn.commit()                                       # a chosen record stays chosen
         return {'result': 'not changed', 'changed': False, 'warnings': warn, 'error': 'Show these warnings to the admin first, then answer with warnings_seen: true.', 'now': now}
-    res = _apply(conn, co, p)
+    res = _apply(conn, co, p, via)
     conn.execute("UPDATE ma_points SET status='Done', done_at=?, result=?, answered_by=?, answered_via=?, answered_words=?, answered_at=? WHERE id=?",
                  (ts(), json.dumps(res), *who.values(), p['id']))
     _log(conn, co, p['id'], 'yes, changed', '%s to %s' % (now, p['new_value']), words, via)
@@ -749,7 +761,11 @@ def undo(conn, co, pid):
     res, det, cid = _js(p['result'], {}), _js(p['details'], {}), p['candidate_id']
     c = _cand(conn, co, cid) if cid else None
     since = lambda: Bad('Something else was changed since. Correct it by hand.', 409)
-    if p['action'] == 'job_status':
+    if p['action'] == 'client_limit':
+        from modules import ma_limits
+        if not ma_limits.unsave(conn, co, res):
+            raise since()
+    elif p['action'] == 'job_status':
         if present(conn, co, 'job_status', 0, p['mandate_id'], {})[0] != p['new_value']:
             raise since()
         conn.execute('UPDATE mandates SET status=? WHERE id=? AND owner_id=?', (res['old'], p['mandate_id'], co))

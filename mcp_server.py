@@ -96,7 +96,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.17.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.18.0"}
 
 
 class ATSHTTPError(Exception):
@@ -863,6 +863,17 @@ def tool_ma_record_answers(items: list, user_words: str, confirmed: bool = False
 def tool_ma_past_points(view: str = "closed", q: str = "", offset: int = 0):
     p = {"view": view, "q": q, "offset": offset}
     return _ra("GET", "/api/ma/points", params={k: v for k, v in p.items() if v})
+
+
+def tool_ma_read_client_limits(client: str = ""):
+    out = _ra("GET", "/api/ma/limits", params={"client": client} if client else None)
+    for k in ("comparison", "compared"):
+        out.pop(k, None)
+    return out
+
+
+def tool_ma_suggest_client_limit(client: str, value: str, proof: dict, kind: str = "company", scope: str = "", text: str = ""):
+    return _ra("POST", "/api/ma/limits", payload={"client": client, "value": value, "proof": proof, "kind": kind, "scope": scope, "text": text})
 
 
 # ── Tool registry (name -> schema + handler). Descriptions double as the
@@ -1638,6 +1649,30 @@ TOOLS = [
         "handler": tool_ma_past_points,
         "annotations": {"title": "Read past points", "readOnlyHint": True},
         "inputSchema": {"type": "object", "properties": {"view": {"type": "string", "enum": ["closed", "changed", "todo", "waiting"]}, "q": {"type": "string"}, "offset": {"type": "integer"}}},
+    },
+    {
+        "name": "ma_read_client_limits",
+        "description": ("Memory Agent: whom a client cannot hire from us: companies (current employees only, or current and former), other names of the client itself, and other "
+                        "limits in words. on: whether screening and Matching Candidates check them. Read this before suggesting a company or a person for that client. Company "
+                        "admins only. Source: GET /api/ma/limits."),
+        "handler": tool_ma_read_client_limits,
+        "annotations": {"title": "Read client limits", "readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {"client": {"type": "string", "description": "Client name as on the job. Empty: all clients."}}},
+    },
+    {
+        "name": "ma_suggest_client_limit",
+        "description": ("Memory Agent: suggest a client limit. It is saved as a point that waits (MA-number); it counts only after the user said yes to it, recorded with "
+                        "ma_record_answers or on the MA Desk: there name is the client and new_value is the new_value of that point. The same company with another scope "
+                        "corrects the old limit. Do not suggest limits on gender, religion, caste or age. Company admins only. Source: POST /api/ma/limits."),
+        "handler": tool_ma_suggest_client_limit, "write": True,
+        "annotations": {"title": "Suggest a client limit", "readOnlyHint": False, "destructiveHint": False},
+        "inputSchema": {"type": "object", "properties": {
+            "client": {"type": "string", "description": "Client name as on the job."}, "kind": {"type": "string", "enum": ["company", "name", "text"], "description": "name: another name of the client itself. text: any other limit in words."},
+            "value": {"type": "string", "description": "The company, the other name, or the limit in words."},
+            "scope": {"type": "string", "enum": ["current", "current_and_former"], "description": "For a company: only people who work there now, or also people who left. If the client did not say, ask the user."},
+            "text": {"type": "string", "description": "The question to the user in one line."},
+            "proof": {"type": "object", "properties": {"source": {"type": "string", "enum": ["email", "ats", "admin"]}, "date": {"type": "string"}, "message_id": {"type": "string"},
+                                                       "from_company": {"type": "string"}, "quote": {"type": "string"}}, "required": ["source"]}}, "required": ["client", "value", "proof"]},
     },
     {
         "name": "ra_create_string",
