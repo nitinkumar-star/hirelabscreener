@@ -636,7 +636,7 @@ def get_profile(mid):
             got = ensure(conn, core, m, create=request.args.get('ensure') == '1' and content)
         except Exception as exc:
             return _ai_err(exc)
-        return jsonify({'ok': True, 'has_job_content': content, 'ai_available': bool(_key(core)),
+        return jsonify({'ok': True, 'limit_warnings': _limit_warnings(conn, m, (got or {}).get('profile')), 'has_job_content': content, 'ai_available': bool(_key(core)),
                         **(got or {'profile': None, 'status': 'none', 'stale': False,
                                    'generated_at': '', 'edited_at': ''})})
     finally:
@@ -659,7 +659,7 @@ def regen_profile(mid):
         except Exception as exc:
             return _ai_err(exc)
         h = hashlib.sha1(source_text(core, m).encode('utf-8')).hexdigest()
-        return jsonify({'ok': True, **_pack(_row(conn, mid), h), 'profile': prof})
+        return jsonify({'ok': True, 'limit_warnings': _limit_warnings(conn, m, prof), **_pack(_row(conn, mid), h), 'profile': prof})
     finally:
         conn.close()
 
@@ -679,9 +679,20 @@ def save_profile(mid):
             return _err('The breakdown needs at least one requirement.', 400)
         h = hashlib.sha1(source_text(core, m).encode('utf-8')).hexdigest()
         _save(conn, mid, prof, h, 'edited')
-        return jsonify({'ok': True, **_pack(_row(conn, mid), h)})
+        return jsonify({'ok': True, 'limit_warnings': _limit_warnings(conn, m, prof), **_pack(_row(conn, mid), h)})
     finally:
         conn.close()
+
+
+def _limit_warnings(conn, m, prof):
+    """Companies of the breakdown that break a client limit. Company admins only; never stops the page."""
+    try:
+        from modules.ma_limits import breakdown_warnings
+        from modules.shared import is_company_admin
+        return breakdown_warnings(conn, m['owner_id'], m['client'], (prof or {}).get('companies')) if is_company_admin() else []
+    except Exception as e:
+        print('[job-profile] client limits not shown: %s: %s' % (type(e).__name__, e))
+        return []
 
 
 # ══════════════════════════════════════════════════════════════════════════

@@ -422,6 +422,14 @@ def score(c, spec, sim, mean, std, text=''):
             70 if any(mt.same_company(company, o) for o in spec['ok']) else 40
     else:
         parts['company'] = None
+    if spec.get('client_limits'):                            # only when the admin switched it on
+        from modules import ma_limits
+        lim = ma_limits.on_profile(spec['client_limits'], company, text)
+        if lim.get('client_limit'):
+            hard.insert(0, lim['client_limit'])
+            target = False
+        elif lim.get('limit_check'):
+            flags.insert(0, 'check client limit: %s' % lim['limit_check'])
     if group:
         flags.insert(0, "client's group: check")
     if target:

@@ -353,7 +353,10 @@ def _job_context(conn, core, m):
         rules = _get_state(conn, m['id'])[0]
     except Exception:
         pass
-    return mr.job_spec(m, prof, groups, excluded, must), prof, rules
+    from modules import ma_limits
+    spec = mr.job_spec(m, prof, groups, excluded, must)
+    spec['client_limits'] = ma_limits.active(conn, m['owner_id'], m['client'])
+    return spec, prof, rules
 
 
 def _client_rejected(conn, co, client):
@@ -670,7 +673,9 @@ def _ai_system(conn, core, m, with_past=True):
 def _ai_job_hash(conn, core, m):
     """Changes when the job, its breakdown or its rules change (not with every new past decision)."""
     try:
-        return _h('v3|' + _ai_system(conn, core, m, with_past=False)[0])    # v3: 20% over budget is no reject
+        system, _l, _p, _r, spec = _ai_system(conn, core, m, with_past=False)
+        lim = spec['client_limits']
+        return _h('v3|' + system + (json.dumps(lim, sort_keys=True) if lim else ''))    # v3: 20% over budget is no reject
     except Exception:
         return ''
 
@@ -743,6 +748,9 @@ def mandate_ai_check(mid):
                 pass
             lp, _n = mr._loc_part(r['location'], r['preferred_location'], spec)
             f['location_ok'] = None if lp is None else (lp >= 100)
+            if spec['client_limits']:
+                from modules import ma_limits
+                f.update(ma_limits.on_profile(spec['client_limits'], r['company'], c['text']))
             facts[c['key']] = f
         relaxed_ok = cf.rules_mention_budget(rules)
         chunks = [cards[x:x + ns.SCREEN_CHUNK] for x in range(0, len(cards), ns.SCREEN_CHUNK)]

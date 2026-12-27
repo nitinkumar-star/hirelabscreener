@@ -257,7 +257,8 @@ def build(conn, co, mid):
                 titles.values(), key=lambda t: (-t['ats'] - t['seen'], t['name'].lower()))],
             'outcomes': ['%s: %d shortlisted, %d selected, %d rejected' % (name, N(n, 'shortlisted'), N(n, 'selected'), N(n, 'rejected')) for name, n in outcomes],
             'not_on_list': ['%s: %d seen, %d Open, %d Maybe' % (name, N(n, 'seen'), N(n, 'open'), N(n, 'maybe')) for name, n in new]}
-    head = {'mandate_id': mid,
+    from modules import ma_limits
+    head = {'mandate_id': mid, 'client_limits': ma_limits.lines(conn, co, m['client'] or '')[:12],
             'job': {'role': _plain(m['role'], 120), 'location': _plain(m['location'], 80), 'family': f['name'] if f else '', 'jobs_counted': len(mids),
                     'kind_of_work': mt.FUNCTIONS.get(kind.function, 'not clear'), 'products': kind.names[:10]},
             'people': {'in_ats': len(ats), 'seen_on_naukri': len(seen), 'note': 'One person can be in both numbers.'}}

@@ -343,6 +343,8 @@ def _winner(a, b):
 @_admin
 def job_rules(conn, co, mid):
     """Screening rules of one mandate on three levels (position, family, all), suggestions, limits and conflicts."""
+    from modules import ma_limits
+    client = conn.execute('SELECT client FROM mandates WHERE id=? AND owner_id=?', (mid, co)).fetchone()
     _mandate(conn, co, mid)
     _catch_up(conn, co, mid)
     f = _job_family(conn, co, mid)
@@ -357,6 +359,7 @@ def job_rules(conn, co, mid):
         'families': [r['name'] for r in conn.execute('SELECT name FROM ra_families WHERE company_id=? ORDER BY name', (co,))],
         'rules': {lv: _public(conn, co, rows[lv]) for lv in LEVELS},
         'suggestions': [x for lv in LEVELS for x in _public(conn, co, sug[lv])],
+        'client_limits': ma_limits.lines(conn, co, client['client'] if client else ''), 'client_limits_on': ma_limits.is_on(conn, co),
         'limits': LIMITS, 'max_chars': ns.MAX_RULE_CHARS,
         'active': {lv: sum(1 for r in rows[lv] if r['status'] == 'active') for lv in LEVELS},
         'jobs': {'all': conn.execute(open_jobs % ('', ''), (co,)).fetchone()[0],

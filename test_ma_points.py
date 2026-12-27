@@ -326,7 +326,8 @@ def test_screen_routes_behave_as_before(srv):
 def test_connector_tools(monkeypatch):
     import mcp_server as m
     t = {x['name']: x for x in m.TOOLS if x['name'].startswith('ma_')}
-    assert {k: bool(v.get('write')) for k, v in t.items()} == {'ma_read_today': False, 'ma_add_points': True, 'ma_record_answers': True, 'ma_past_points': False}
+    assert {k: bool(v.get('write')) for k, v in t.items()} == {'ma_read_today': False, 'ma_add_points': True, 'ma_record_answers': True, 'ma_past_points': False,
+                                                              'ma_read_client_limits': False, 'ma_suggest_client_limit': True}
     sent = []
     monkeypatch.setattr(m.ats, 'post', lambda p, b: sent.append((p, b)) or {'ok': True})
     m.tool_ma_record_answers([{'number': 'MA-1'}], 'haan')

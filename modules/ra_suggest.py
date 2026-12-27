@@ -180,6 +180,9 @@ def add(conn, co, mid):
         raise Bad('This job is not active.', 409)
     r, keys, phones = _person(conn, co, _int(d.get('candidate_id')))
     bad = _blocked(conn, co, m, keys, phones)
+    if not bad:
+        from modules import ma_limits
+        bad = ma_limits.on_profile(ma_limits.active(conn, co, m['client']), conn.execute('SELECT company FROM candidates WHERE id=?', (r['id'],)).fetchone()['company']).get('client_limit')
     if bad:
         raise Bad('Not suggested. ' + bad, 409)
     waiting = _open(conn, co, mid)

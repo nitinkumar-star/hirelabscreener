@@ -25982,6 +25982,7 @@ async function _bdhDone(id, box){
     if (!(C.target || []).length && !(p.titles || []).length)
       h += '<div class="jb-warn" style="margin-top:12px">No target companies or designations yet. The Naukri Screener judges search cards mostly on employer and title — '
         + (d.status === 'edited' ? 'press <b>Edit</b> and add them.' : 'press <b>Regenerate with AI</b> to add them.') + '</div>';
+    (d.limit_warnings || []).forEach(function(w){ h += '<div class="jb-warn" style="margin-top:12px"><b>Client limit:</b> ' + esc(w) + '</div>'; });
     h += '<div class="jb-row2"><div class="jb-box"><h4>Companies — who to source from</h4>'
       + '<div class="jb-cl">Target</div>' + chips(C.target, 'tg')
       + '<div class="jb-cl">Acceptable</div>' + chips(C.ok, 'okc')

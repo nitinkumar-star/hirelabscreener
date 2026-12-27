@@ -200,6 +200,10 @@ def facts_line(f):
         bits.append('%s: %s' % (cls, f.get('company_name') or ''))
     if f.get('no_current_job'):
         bits.append('NO CURRENT JOB on the card, the job shown is an EARLIER one: a rule about the current company does not apply to it')
+    if f.get('client_limit'):
+        bits.append('NOT ALLOWED, ' + f['client_limit'])
+    elif f.get('limit_fine'):
+        bits.append('worked at %s EARLIER, not now: the client allows this' % f['limit_fine'])
     if f.get('location_ok') is False:
         bits.append('location outside the job locations')
     return 'CODE-READ FACTS: ' + '; '.join(bits)
@@ -209,7 +213,7 @@ def facts_line(f):
 # AI part (70): role_fit 0-4 x7, domain_fit 0-4 x6, core_fit 0-3 x6
 # Code part (30): company 12, experience 8, CTC 5, location 5
 OPEN_AT, MAYBE_AT = 68, 45
-COMPANY_POINTS = {'target': 12, 'ok': 7, 'avoid_past': 3, 'avoid': 0, '': 4}
+COMPANY_POINTS = {'target': 12, 'ok': 7, 'avoid_past': 3, 'avoid': 0, 'limit': 0, '': 4}
 
 
 def _clip(v, lo, hi):
@@ -241,6 +245,8 @@ def combine(ai, facts, limits, budget_relaxed=False, over_ok=1.1):
 
     # company
     cc = facts.get('company') or ''
+    if facts.get('client_limit'):            # modules/ma_limits.py; only when the admin switched it on
+        cc = 'limit'
     comp_pts = COMPANY_POINTS.get(cc, 4)
     # experience
     exp, emin, emax = facts.get('exp'), limits.get('exp_min'), limits.get('exp_max')
@@ -279,7 +285,9 @@ def combine(ai, facts, limits, budget_relaxed=False, over_ok=1.1):
 
     # hard rules — the same for every card
     hard = ''
-    if cc == 'avoid':
+    if cc == 'limit':
+        hard = facts['client_limit']
+    elif cc == 'avoid':
         hard = 'Current company is on the avoid list (%s)' % (facts.get('company_name') or '')
     elif over and not budget_relaxed:
         hard = 'CTC above budget (%g LPA vs %g LPA)' % (ctc, cmax)
@@ -297,6 +305,8 @@ def combine(ai, facts, limits, budget_relaxed=False, over_ok=1.1):
         flags.append(exp_note)
     if facts.get('no_current_job'):
         flags.insert(0, 'no current job shown')
+    if facts.get('limit_check'):
+        flags.insert(0, 'check client limit: %s' % facts['limit_check'][:20])
     if cc == 'target':
         flags.insert(0, 'target co.')
     seen, fl = set(), []
