@@ -96,7 +96,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.14.0"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.15.0"}
 
 
 class ATSHTTPError(Exception):
@@ -817,6 +817,28 @@ def tool_sa_suggest_tag(person_id: int, reason: str, function: str = None, produ
     return _ra("POST", f"/api/sa/map/{int(person_id)}/suggest", payload=body)
 
 
+def tool_sa_read_lessons(mandate_id: int = 0, status: str = "", reader: str = "", offset: int = 0):
+    p = {"mandate_id": mandate_id, "status": status, "for": reader, "offset": offset}
+    return _ra("GET", "/api/sa/lessons", params=dict({k: v for k, v in p.items() if v}, brief=1))
+
+
+def tool_sa_suggest_lesson(mandate_id: int, level: str, about: str, seen: str, suggestion: str, candidate_ids: list, verdict: str = "", names: list = None,
+                           strings: list = None):
+    return _ra("POST", "/api/sa/lessons", payload={
+        "mandate_id": mandate_id, "level": level, "about": about, "verdict": verdict, "names": names or [], "seen": seen, "suggestion": suggestion,
+        "candidate_ids": candidate_ids, "strings": strings or []})
+
+
+def tool_sa_stage_changes(since: str, mandate_id: int = 0, offset: int = 0):
+    p = {"since": since, "mandate_id": mandate_id, "offset": offset}
+    return _ra("GET", "/api/sa/stage-changes", params={k: v for k, v in p.items() if v})
+
+
+def tool_sa_missing_reasons(mandate_id: int = 0, older: bool = False, offset: int = 0):
+    p = {"mandate_id": mandate_id, "older": 1 if older else 0, "offset": offset}
+    return _ra("GET", "/api/sa/missing-reasons", params={k: v for k, v in p.items() if v} or None)
+
+
 # ── Tool registry (name -> schema + handler). Descriptions double as the
 #    "map" that teaches Claude what data exists and where it comes from. ──────
 TOOLS = [
@@ -1463,6 +1485,50 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"person_id": {"type": "integer"}, "function": {"type": "string", "enum": _MAP_FUNCTIONS},
                                                          "products": {"type": "array", "maxItems": 4, "items": {"type": "string", "enum": _MAP_PRODUCTS}},
                                                          "reason": {"type": "string"}}, "required": ["person_id", "reason"]},
+    },
+    {
+        "name": "sa_read_lessons",
+        "description": ("Screening Agent: lessons from real results that the admin approved. With mandate_id: those of this job, its client and its family. Follow only status "
+                        "Approved or Working. Without status you get only those two; status 'Suggested' shows what still waits (never follow it), 'all' everything. reader: RA, "
+                        "Screening or SA. 20 per page; go on with next_offset. Company admins only. Source: GET /api/sa/lessons."),
+        "handler": tool_sa_read_lessons,
+        "annotations": {"title": "Read lessons", "readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {"mandate_id": {"type": "integer"}, "status": {"type": "string", "enum": ["Suggested", "Approved", "Working", "Removed", "all"]},
+                                                         "reader": {"type": "string", "enum": ["RA", "Screening", "SA"]}, "offset": {"type": "integer"}}},
+    },
+    {
+        "name": "sa_suggest_lesson",
+        "description": ("Screening Agent: suggest one lesson. It is saved as Suggested and changes nothing: the admin approves it on the ATS screen, never through you. The server "
+                        "refuses fewer than 3 different people, a rejected person without a written reason, a rejection for pay, notice period, location, counter offer, personal "
+                        "reasons or a position on hold used against a company or title, and people of another client. about: company, title or string (RA reads it; give names and "
+                        "verdict good or bad), cards (becomes a suggested screening rule: write suggestion as the rule) or checks (for SA). Every person in the proof must fit: work "
+                        "at a named company, have a named title, or come from a named string. level: position, client, or family (people of 2 clients). No names of people, phone "
+                        "numbers, gender, religion, caste or age. seen up to 300 characters, suggestion up to 240. Company admins only. Source: POST /api/sa/lessons."),
+        "handler": tool_sa_suggest_lesson, "write": True,
+        "annotations": {"title": "Suggest a lesson", "readOnlyHint": False, "destructiveHint": False},
+        "inputSchema": {"type": "object", "properties": {
+            "mandate_id": {"type": "integer"}, "level": {"type": "string", "enum": ["position", "client", "family"]},
+            "about": {"type": "string", "enum": ["company", "title", "string", "cards", "checks"]}, "verdict": {"type": "string", "enum": ["good", "bad"]},
+            "names": {"type": "array", "maxItems": 10, "items": {"type": "string"}}, "seen": {"type": "string"}, "suggestion": {"type": "string"},
+            "candidate_ids": {"type": "array", "minItems": 3, "maxItems": 30, "items": {"type": "integer"}},
+            "strings": {"type": "array", "maxItems": 20, "items": {"type": "string"}}}, "required": ["mandate_id", "level", "about", "seen", "suggestion", "candidate_ids"]},
+    },
+    {
+        "name": "sa_stage_changes",
+        "description": ("Screening Agent: stage changes since a date (YYYY-MM-DD), oldest first, with the written reason. Use it to look for lessons. 'NO REASON WRITTEN' means the "
+                        "person cannot be used as proof. Keep read_at as the next since. 25 per page. Company admins only. Source: GET /api/sa/stage-changes."),
+        "handler": tool_sa_stage_changes,
+        "annotations": {"title": "Read stage changes", "readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {"since": {"type": "string"}, "mandate_id": {"type": "integer"}, "offset": {"type": "integer"}}, "required": ["since"]},
+    },
+    {
+        "name": "sa_missing_reasons",
+        "description": ("People who were rejected, are not suitable or said no, without a written reason, by job and recruiter. The last 6 months, or older ones with older. The "
+                        "reason is written by a person on the ATS screen (Missing reasons); never guess it. A recruiter gets only their own jobs. 25 per page. "
+                        "Source: GET /api/sa/missing-reasons."),
+        "handler": tool_sa_missing_reasons,
+        "annotations": {"title": "Read missing reasons", "readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {"mandate_id": {"type": "integer"}, "older": {"type": "boolean"}, "offset": {"type": "integer"}}},
     },
     {
         "name": "ra_create_string",

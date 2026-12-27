@@ -369,7 +369,8 @@ def test_connector_tools(monkeypatch):
     import mcp_server as m
     t = {x['name']: x for x in m.TOOLS if x['name'].startswith('sa_')}
     assert {k: bool(v['write']) for k, v in t.items()} == {'sa_check_list': False, 'sa_cv_results': False, 'sa_save_checks': True, 'sa_record_yes': True, 'sa_save_cv_list': True, 'sa_save_cv_check': True,
-                                                       'sa_search_map': False, 'sa_suggest_tag': True}
+                                                       'sa_search_map': False, 'sa_suggest_tag': True, 'sa_read_lessons': False, 'sa_suggest_lesson': True,
+                                                       'sa_stage_changes': False, 'sa_missing_reasons': False}
     sent = []
     monkeypatch.setattr(m.ats, 'post', lambda p, b: sent.append((p, b)) or {'ok': True})
     m.tool_sa_record_yes(7, [{'n': 1, 'name': 'A'}], 'haan')

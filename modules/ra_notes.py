@@ -178,6 +178,14 @@ def _screen_only(d):
         raise Bad('Only the admin can decide this, on the ATS screen.', 403)
 
 
+def save_version(conn, co, mid, body, via):
+    """The next version of the note, as the draft. Inside the caller's transaction."""
+    v = (conn.execute('SELECT MAX(version) FROM ra_notes WHERE company_id=? AND mandate_id=?', (co, mid)).fetchone()[0] or 0) + 1
+    conn.execute("UPDATE ra_notes SET status='replaced' WHERE company_id=? AND mandate_id=? AND status='draft'", (co, mid))
+    return conn.execute("INSERT INTO ra_notes (company_id, mandate_id, version, status, body, created_by, created_via, created_at) VALUES (?,?,?,'draft',?,?,?,?)",
+                        (co, mid, v, json.dumps(body, ensure_ascii=False), int(real_user_id() or 0), via, ts())).lastrowid
+
+
 def next_action(conn, co, mid, n=1):
     rows = conn.execute('SELECT * FROM ra_next_actions WHERE company_id=? AND mandate_id=? ORDER BY created_at DESC, id DESC LIMIT ?', (co, mid, n)).fetchall()
     return [{'text': r['text'], 'by': _name(conn, r['user_id']), 'via': r['via'], 'at': r['created_at']} for r in rows]
@@ -216,10 +224,7 @@ def save(conn, co, mid):
         raise Bad('The note is empty.')
     if body == old:
         raise Bad('Nothing changed in the note.')
-    v = (conn.execute('SELECT MAX(version) FROM ra_notes WHERE company_id=? AND mandate_id=?', (co, mid)).fetchone()[0] or 0) + 1
-    conn.execute("UPDATE ra_notes SET status='replaced' WHERE company_id=? AND mandate_id=? AND status='draft'", (co, mid))
-    nid = conn.execute("INSERT INTO ra_notes (company_id, mandate_id, version, status, body, created_by, created_via, created_at) VALUES (?,?,?,'draft',?,?,?,?)",
-                       (co, mid, v, json.dumps(body, ensure_ascii=False), int(real_user_id() or 0), _via(d), ts())).lastrowid
+    nid = save_version(conn, co, mid, body, _via(d))
     conn.commit()
     return {'draft': _public(conn, _note(conn, co, nid)), 'kept_from_before': [k for k in body if k not in src and old and old.get(k)],
             'message': 'Saved as a draft. A company admin approves it in the ATS: RA tab of the job, or RA Desk.'}

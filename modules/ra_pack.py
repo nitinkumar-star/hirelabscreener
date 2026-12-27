@@ -178,6 +178,16 @@ def size(d):
     return len(json.dumps(dict(d, ok=True), ensure_ascii=False, indent=2))
 
 
+def _lessons(conn, co, mid):
+    """Approved lessons for this job. The pack is still read when they cannot be."""
+    try:
+        from modules.sa_lessons import for_pack
+        return for_pack(conn, co, mid)
+    except Exception as e:
+        print('[ra_pack] lessons left out:', type(e).__name__, str(e)[:200])
+        return ['The lessons could not be read. Tell the user.']
+
+
 def build(conn, co, mid):
     from modules.matching import _job_context
     from modules.shared import _core
@@ -252,6 +262,7 @@ def build(conn, co, mid):
                     'kind_of_work': mt.FUNCTIONS.get(kind.function, 'not clear'), 'products': kind.names[:10]},
             'people': {'in_ats': len(ats), 'seen_on_naukri': len(seen), 'note': 'One person can be in both numbers.'}}
     tail = {'best_strings': [_line(*x) for x in big[:half]], 'weakest_strings': [_line(*x) for x in reversed(big[half:][-3:])], 'missing': miss}
+    tail['lessons'] = _lessons(conn, co, mid)
     share = 1.0
     while True:
         cap = {k: max(3, int(v * share)) for k, v in SIZES.items()}
