@@ -1,10 +1,10 @@
 /*
  * MA Desk (Memory Agent). Company admins only; a team member who makes joining calls sees only their calls here. Look and helpers: ra-ui.js.
- * Server: modules/ma_points.py, ma_limits.py, ma_joining.py, ma_money.py. Sidebar: MA Desk (#ma).
+ * Server: modules/ma_points.py, ma_limits.py, ma_joining.py, ma_money.py, ma_client_report.py. Sidebar: MA Desk (#ma).
  */
 (function () {
   'use strict';
-  var h, when, VIEWS = [['waiting', 'Waiting'], ['todo', 'To do'], ['changed', 'What was changed'], ['closed', 'Closed'], ['joining', 'Joining'], ['money', 'Money'], ['limits', 'Client limits']];
+  var h, when, VIEWS = [['waiting', 'Waiting'], ['todo', 'To do'], ['changed', 'What was changed'], ['closed', 'Closed'], ['joining', 'Joining'], ['money', 'Money'], ['clients', 'Clients'], ['limits', 'Client limits']];
   var CHANGE = { stage: 'Stage', interview: 'Interview', interview_result: 'Interview result', job_status: 'Job', joining_date: 'Joining date', client_limit: 'Client limit' };
   function tag(t, cls) { return '<span class="ra-tag' + (cls ? ' ' + cls : '') + '">' + h(t) + '</span>'; }
   function btn(k, t, main) { return '<button class="btn ' + (main ? 'btn-g' : 'btn-o') + '" data-m="' + k + '">' + t + '</button>'; }
@@ -235,6 +235,59 @@
     };
   }
 
+  // ── Clients: report card and call note ────────────────────────────────────
+  function fact(n, t, sub) { return '<div style="flex:1 1 130px;min-width:0;border:1px solid #EAECF0;border-radius:10px;padding:10px 12px"><div style="font-size:20px;font-weight:700;color:#101828;overflow-wrap:anywhere">' + n + '</div><div class="ra-sub">' + t + (sub ? '<br>' + sub : '') + '</div></div>'; }
+  function facts(a) { return '<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px">' + a.join('') + '</div>'; }
+  function avg(x) { return typeof x.average === 'number' ? x.average + (x.average === 1 ? ' day' : ' days') : '<span style="font-size:14px">Not enough data</span>'; }
+  function cases(x, one) { return x.cases + ' ' + one + (x.cases === 1 ? '' : 's'); }
+  function rows(title, list, total, f, none) {
+    return '<div class="ra-sec">' + title + (total ? ' (' + total + ')' : '') + '</div>' + (list.map(function (x) { return '<div class="ra-res" style="overflow-wrap:anywhere">' + f(x) + '</div>'; }).join('') || '<div class="ra-sub">' + none + '</div>')
+      + (total > list.length ? '<div class="ra-sub">And ' + (total - list.length) + ' more.</div>' : '');
+  }
+  function reportCard(d) {
+    var p = d.people, m = d.money, w = d.waiting_now;
+    return '<div class="ra-h">' + h(d.client) + '</div><div class="ra-sub">' + h(day(d.from)) + ' to ' + h(day(d.to)) + (d.so_far ? ', so far' : '') + '. ' + d.jobs + (d.jobs === 1 ? ' job, ' : ' jobs, ') + d.open_jobs + ' open. Only for you, not for the client.</div>'
+      + '<div class="ra-sec">CVs</div>' + facts([fact(p.shared, 'CVs shared'), fact(avg(d.feedback_days), 'Average until feedback', cases(d.feedback_days, 'answer')), fact(w.cvs, 'Waiting for feedback today', w.oldest_days == null ? '' : 'oldest ' + w.oldest_days + (w.oldest_days === 1 ? ' day' : ' days'))])
+      + '<div class="ra-sec">Results</div>' + facts([fact(p.shortlisted, 'Shortlisted'), fact(p.rejected, 'Rejected by the client'), fact(p.selected, 'Selected', 'offered, placed or joined'), fact(p.offers_accepted, 'Offers accepted'), fact(p.joined, 'Joined'), fact(p.dropped_after_offer, 'Dropped out after the offer')].concat(p.left_after_joining ? [fact(p.left_after_joining, 'Left after joining')] : []))
+      + (p.rejected ? rows('Main reasons for rejection', d.reject_reasons, 0, function (r) { return h(r.reason) + ': <b>' + r.people + '</b>'; }, 'No reason was written.') + (d.few_rejections ? '<div class="ra-sub">Fewer than 5 rejections: not enough data for a pattern.</div>' : '') : '')
+      + '<div class="ra-sec">Money</div>' + facts([fact(rupees(m.billed), 'Billed, without GST', m.invoices + (m.invoices === 1 ? ' invoice' : ' invoices')), fact(rupees(m.received), 'Received'), fact(avg(m.payment_days), 'Average until payment', 'all paid invoices so far: ' + m.payment_days.cases)])
+      + rows('Good to know', d.notes, 0, h, '');
+  }
+  function callNote(d) {
+    var t = d.total;
+    return '<div class="ra-h">Call with ' + h(d.client) + '</div><div class="ra-sub">' + h(day(d.as_of)) + '. Only for you, not for the client.</div>'
+      + '<div class="ra-sec">Ask</div>' + (d.questions.length ? '<ol style="margin:4px 0 0;padding-left:20px">' + d.questions.map(function (q) { return '<li class="ra-res" style="overflow-wrap:anywhere">' + h(q) + '</li>'; }).join('') + '</ol>' : '<div class="ra-sub">Nothing is open.</div>')
+      + rows('Open jobs', d.jobs, t.jobs, function (j) { return '<b>' + h(j.role) + '</b>' + (j.location ? ', ' + h(j.location) : '') + (j.days_without_movement != null ? '. Last movement ' + j.days_without_movement + (j.days_without_movement === 1 ? ' day' : ' days') + ' ago' : '') + (j.contact ? '. Contact: ' + h(j.contact) : '. ' + tag('No contact on the job')); }, 'No open jobs.')
+      + rows('CVs waiting for feedback', d.waiting, t.waiting, function (w) { return '<b>' + h(w.name) + '</b>, ' + h(w.job) + ', shared ' + h(day(w.shared)) + ' (' + w.days_waiting + (w.days_waiting === 1 ? ' day' : ' days') + ')'; }, 'None.')
+      + rows('Interviews without a result', d.interviews_without_result, t.interviews_without_result, function (i) { return '<b>' + h(i.name) + '</b>, ' + h(i.job) + (i.round ? ', ' + h(i.round) : '') + ', ' + h(day(i.at)); }, 'None.')
+      + rows('What we have to do or promised', d.open_tasks, t.open_tasks, function (x) { return h(x.what) + (x.due ? ', due ' + h(day(x.due)) : '') + ' ' + (x.late ? tag('late', 'warn') : '') + (x.from === 'CRM' ? tag('CRM') : ''); }, 'No open tasks or follow-ups.')
+      + (d.written_notes.length ? rows('Notes of the team', d.written_notes, 0, function (x) { return h(x.what) + ' <span class="ra-sub">' + h(day(x.date)) + '</span>'; }, '') : '')
+      + rows('Client limits: whom the client does not take', d.limits, 0, h, 'No limits saved.');
+  }
+  async function drawClients(page, st) {
+    var got = await Promise.all([req('GET', '/ma/client-report'), req('GET', '/ma/points?view=waiting')]), d = got[0], w = got[1] || {};
+    if (!d || !d.ok) { page.innerHTML = '<div class="ra-err">' + h((d && d.error) || 'Could not load this. Please try again.') + '</div>'; return; }
+    var months = [], y = +d.month.slice(0, 4), m = +d.month.slice(5);
+    for (var i = 0; i < 24; i++) { months.push([y + '-' + ('0' + m).slice(-2), 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[m - 1] + ' ' + y + (i ? '' : ', so far')]); if (!--m) { m = 12; y--; } }
+    page.innerHTML = tabs('clients', { waiting: w.waiting, todo: w.todo }, w.last_read) + '<div class="ra-card">' + (d.clients.length ? '<form class="ra-form" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin-top:0">'
+      + fld('Client', '<select data-k="client" ' + FULL + '>' + opts([['', 'Choose a client']].concat(d.clients.map(function (c) { return [c, c]; })), '') + '</select>') + fld('Month of the report', '<select data-k="month" ' + FULL + '>' + opts(months, d.month) + '</select>')
+      + '<div class="ra-btns" style="grid-column:1/-1">' + btn('report', 'Report card', true) + btn('note', 'Note before a call') + '</div></form>' : '<div class="ra-sub">No clients yet.</div>') + '<div class="ra-err" data-top role="alert"></div><div data-out aria-live="polite"></div></div>';
+    var f = page.querySelector('form'), run = 0; if (f) f.onsubmit = function (e) { e.preventDefault(); };
+    page.onclick = async function (e) {
+      var b = e.target.closest('[data-m]'); if (!b) return;
+      var a = b.getAttribute('data-m');
+      if (a === 'view') return draw(page, { view: b.getAttribute('data-v') });
+      if (a !== 'report' && a !== 'note') return;
+      var c = f.querySelector('[data-k=client]').value, err = page.querySelector('[data-top]'), out = page.querySelector('[data-out]'), mine = ++run;
+      err.textContent = c ? '' : 'Choose a client first.'; if (!c) return;
+      out.innerHTML = '<div class="ra-sub">Loading…</div>';
+      var r = await req('GET', a === 'report' ? '/ma/client-report?client=' + encodeURIComponent(c) + '&month=' + f.querySelector('[data-k=month]').value : '/ma/call-note?client=' + encodeURIComponent(c));
+      if (mine !== run) return;
+      if (!r || !r.ok) { out.innerHTML = ''; err.textContent = (r && r.error) || 'Could not load this. Please try again.'; return; }
+      out.innerHTML = '<div style="margin-top:14px">' + (a === 'report' ? reportCard(r) : callNote(r)) + '</div>';
+    };
+  }
+
   // a team member: only the calls assigned to them
   async function drawMine(page, offset, say) {
     var d = await req('GET', '/joining-calls?offset=' + (offset || 0));
@@ -265,6 +318,7 @@
 
   async function draw(page, st) {
     if (st.view === 'limits') return drawLimits(page);
+    if (st.view === 'clients') return drawClients(page, {});
     if (st.view === 'money') return drawMoney(page, { show: 'invoice' });
     if (st.view === 'joining') return drawJoining(page, { show: 'all' });
     var d = await req('GET', '/ma/points?view=' + st.view + '&offset=' + (st.offset || 0) + '&q=' + encodeURIComponent(st.q || ''));
