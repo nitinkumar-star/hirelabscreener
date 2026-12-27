@@ -195,3 +195,25 @@ def test_the_candidate_pool_is_not_a_client(srv):
         assert 'client_reports_ready' not in ok(cl(srv).get('/api/ma/today'))
     finally:
         q(srv, 'DELETE FROM mandates WHERE id IN (946191,946192)')
+
+
+def test_call_note_on_real_life_data(srv):
+    from modules.insight_capture import CODES
+    a, b = CODES['client_reject'][:2]
+    say = lambda cid, code: q(srv, 'INSERT INTO candidate_reasons (owner_id, candidate_id, stage, reason_code, created_at) VALUES (?,?,?,?,?)', CO, cid, X, code, '2027-01-09')
+    ids = [path(srv, 'Person %d' % i, ('2027-01-05', S), ('2027-01-09', X)) for i in range(12)]
+    for i in ids[:4]:
+        say(i, a)
+    old = q(srv, 'SELECT location FROM mandates WHERE id=?', J1)[0][0]
+    try:
+        q(srv, "UPDATE mandates SET location='Pune' WHERE id=?", J1)
+        for t in ('Feedback chaser sent to someone: Re: 3 profiles', 'Client wants people from Pune'):
+            q(srv, "INSERT INTO mandate_client_notes (mandate_id, owner_id, note, created_at, is_active) VALUES (?,?,?,'2027-01-10',1)", J1, CO, t)
+        d = note(srv)
+        assert {j['mandate_id']: j['location'] for j in d['jobs']}[J1] == 'Pune'
+        assert [x['what'] for x in d['written_notes']] == ['Client wants people from Pune']
+        assert not any('rejections' in x for x in d['questions'])                           # 4 written reasons of 12 rejections: no pattern
+        say(ids[4], b)
+        assert any('4 of the 5 rejections with a written reason' in x for x in note(srv)['questions'])
+    finally:
+        q(srv, 'UPDATE mandates SET location=? WHERE id=?', old, J1)
