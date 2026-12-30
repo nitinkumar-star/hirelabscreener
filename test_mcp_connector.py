@@ -97,15 +97,43 @@ SCRIPT = textwrap.dedent(r'''
     out['user_sees'] = [m['role'] for m in json.loads(res['content'][0]['text'])['mandates']]
     res = rpc('tools/call', {'name': 'add_candidate', 'arguments': {'mandate_id': mine, 'name': 'Claude Cand', 'phone': '9812345678'}})[1]['result']
     cid = json.loads(res['content'][0]['text'])['ids'][0]
+    # CV file: the tool gives a link, the file is posted there and lands on the profile
+    def link(args):
+        res = rpc('tools/call', {'name': 'cv_upload_link', 'arguments': args})[1]['result']
+        return res if res.get('isError') else json.loads(res['content'][0]['text'])
+    def send(url, data, name):
+        r = cl.post(urlsplit(url).path, data={'cv': (io.BytesIO(data), name)}, headers=H)
+        return r.status_code, r.get_json()
+    lk = link({'candidate_id': cid}); url = lk['upload_url']
+    out['cv_link'] = [url.startswith('https://ats.example.com/connector/cv/'), lk['candidate']]
+    pg = cl.get(urlsplit(url).path, headers=H)
+    out['cv_page'] = [pg.status_code, 'Upload the CV of Claude Cand' in pg.get_data(as_text=True)]
+    out['cv_fake'] = send(url, b'<html>', 'a.pdf')[0]
+    out['cv_sent'] = send(url, b'%%PDF-1.4 hello', 'Claude Cand CV.pdf')
+    c = server.get_db()
+    row = c.execute('SELECT cv_path, cv_original_name FROM candidates WHERE id=?', (cid,)).fetchone(); c.close()
+    out['cv_row'] = [row[1], open(os.path.join(server.CV_DIR, row[0]), 'rb').read().decode()]
+    out['cv_by'] = [r[0] for r in server.get_db().execute(
+        "SELECT actor_id FROM stage_history WHERE candidate_id=? AND note LIKE 'CV uploaded%%'", (cid,))]
+    out['cv_tampered'] = send(url[:-3] + 'AAA', b'%%PDF-1.4', 'a.pdf')[0]
+    out['cv_other_token'] = send('/connector/cv/' + tok['access_token'], b'%%PDF-1.4', 'a.pdf')[0]
+    out['cv_new'] = send(link({'mandate_id': mine})['upload_url'], b'%%PDF-1.4 x', 'Ravi_Rao.pdf')
     c = server.get_db()
     out['added_by'] = c.execute('SELECT actor_id FROM stage_history WHERE candidate_id=?', (cid,)).fetchone()[0]
     other = c.execute("SELECT id FROM mandates WHERE role='Connector Role'").fetchone()[0]
     res = rpc('tools/call', {'name': 'add_candidate', 'arguments': {'mandate_id': other, 'name': 'X'}})[1]['result']
+    ocid = c.execute("INSERT INTO candidates (owner_id, mandate_id, name, created_at) VALUES (?,?,?,?)", (CO, other, 'Not Mine', now)).lastrowid
+    c.commit()
+    out['cv_not_mine'] = [bool(link({'candidate_id': ocid}).get('isError')), bool(link({'mandate_id': other}).get('isError'))]
     out['user_other_job'] = bool(res.get('isError'))
     c.execute('UPDATE users SET session_version=1 WHERE id=9803'); c.commit(); c.close()
+    out['cv_after_new_password'] = send(url, b'%%PDF-1.4', 'a.pdf')[0]
     out['user_after_new_password'] = rpc('initialize')[0]
     A = SA
     out['service_still'] = rpc('initialize')[0]
+    out['cv_service'] = send(link({'candidate_id': cid})['upload_url'], b'%%PDF-1.4 newer', 'new.pdf')[1]
+    mcp_server.ALLOW_WRITES = False
+    out['cv_writes_off'] = bool(link({'candidate_id': cid}).get('isError'))
     out['notif'] = cl.post('/connector/mcp', json={'jsonrpc': '2.0', 'method': 'notifications/initialized'}, headers=A).status_code
     out['get'] = cl.get('/connector/mcp', headers=A).status_code
     print('RESULT' + json.dumps(out))
@@ -150,6 +178,14 @@ def test_connector_inside_the_ats():
     assert out['user_sees'] == ['Sourcer Role']                 # only their own position
     assert out['added_by'] == 9803 and out['user_other_job']
     assert out['user_after_new_password'] == 401 and out['service_still'] == 200
+    assert out['cv_link'] == [True, 'Claude Cand'] and out['cv_page'] == [200, True]
+    assert out['cv_sent'][0] == 200 and out['cv_sent'][1]['ok'] and out['cv_sent'][1]['name'] == 'Claude Cand'
+    assert out['cv_row'] == ['Claude Cand CV.pdf', '%PDF-1.4 hello'] and out['cv_by'] == [9803]
+    assert out['cv_fake'] == 400
+    assert out['cv_tampered'] == 403 and out['cv_other_token'] == 403 and out['cv_after_new_password'] == 403
+    assert out['cv_new'][0] == 422 and out['cv_new'][1]['need'] == ['name']      # no text to read: nothing is added
+    assert out['cv_not_mine'] == [True, True]
+    assert out['cv_service']['ok'] and out['cv_writes_off']
     assert out['notif'] == 202
     assert out['get'] == 405
 
