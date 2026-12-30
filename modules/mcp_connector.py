@@ -33,15 +33,20 @@ Environment (set on the ATS service in Render):
     (ATS_BASE_URL is not needed here.)
 """
 
+import io
 import json
 import os
 import threading
+import time
 
+from markupsafe import escape
 from flask import Blueprint, Response, current_app, g, jsonify, redirect, request
 
 import mcp_server
 
 PREFIX = "/connector"
+CV_LINK_SECONDS = 30 * 60
+CV_MAX_BYTES = 10 * 1024 * 1024
 
 
 class InProcessATS(object):
@@ -101,6 +106,13 @@ class InProcessATS(object):
 class UserATS(InProcessATS):
     """The same calls, signed in as one person for the length of one request."""
 
+    def send_file(self, path, data, filename, fields=None):
+        """POST one file to an ATS upload route. Returns (status, json)."""
+        self._login()
+        form = dict(fields or {}, cv=(io.BytesIO(data), filename))
+        r = self._client.post(path, base_url="https://localhost", data=form, content_type="multipart/form-data")
+        return r.status_code, r.get_json(silent=True) or {}
+
     def __init__(self, app, uid, sv):
         super().__init__(app, "", "")
         self._uid, self._sv = uid, sv
@@ -129,6 +141,29 @@ class _Router(object):
 
     def put(self, *a, **k):
         return self._ats().put(*a, **k)
+
+    def cv_link(self, candidate_id=0, mandate_id=0):
+        """A signed link that takes CV files for this person's account (see connector_cv)."""
+        who = g.get("_connector_user")
+        u = _user_row(uid=who._uid) if who else _user_row(username=mcp_server.ATS_USERNAME)
+        if not u:
+            return {"error": "The connector's ATS account was not found."}
+        claims = {"u": int(u["id"]), "v": int(u["sv"]), "exp": int(time.time()) + CV_LINK_SECONDS}
+        out = {}
+        if candidate_id:
+            c = self.get(f"/api/candidates/{candidate_id}")     # 404 when it is not theirs
+            c = c.get("candidate") if isinstance(c.get("candidate"), dict) else c
+            claims.update(c=candidate_id, n=str(c.get("name") or "")[:80])
+            out.update(candidate_id=candidate_id, candidate=claims["n"], current_cv=c.get("cv_original_name") or "")
+        elif mandate_id:
+            self.get(f"/api/mandates/{mandate_id}/candidates")
+            claims["m"] = mandate_id
+            out["mandate_id"] = mandate_id
+        url = _base() + PREFIX + "/cv/" + mcp_server._sign("cv", claims)
+        out.update(upload_url=url, expires_in_minutes=CV_LINK_SECONDS // 60,
+                   how=f"curl -F 'cv=@/path/file.pdf' '{url}'  or open the link in a browser and choose the file. "
+                       "Nothing is saved until the reply says ok:true.")
+        return out
 
 
 def _user_row(uid=0, username=""):
@@ -230,6 +265,68 @@ def connector_mcp():
 def connector_mcp_no_stream():
     # This server answers every POST directly and keeps no SSE stream or session.
     return Response(status=405, headers={"Allow": "POST"})
+
+
+# ── CV files ────────────────────────────────────────────────────────────────
+# A tool call carries only text, so Claude could add a candidate but never the CV
+# file. The cv_upload_link tool signs a 30-minute link to this page; the file is
+# posted here (curl from Claude's sandbox, or a browser) and goes through the
+# normal upload routes, signed in as the person who asked for the link.
+_CV_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Upload CV</title>
+<style>body{font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:24px}
+main{max-width:460px;margin:6vh auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:24px}
+h1{font-size:19px;margin:0 0 6px}p{font-size:14px;color:#475569}button{margin-top:16px;padding:10px 18px;border:0;border-radius:8px;
+background:#2563eb;color:#fff;font-size:15px}button:disabled{opacity:.5}li{font-size:14px;margin:6px 0;overflow-wrap:anywhere}
+input{font-size:15px;max-width:100%}</style></head><body><main><h1>__TITLE__</h1><p>PDF or Word, up to 10 MB.</p>
+<form id="f"><input type="file" id="cv" aria-label="CV file" accept=".pdf,.doc,.docx" required __MULTI__><br><button id="b">Upload</button></form>
+<ul id="out" aria-live="polite"></ul></main><script>
+document.getElementById('f').onsubmit=async function(e){e.preventDefault();
+ var b=document.getElementById('b'),out=document.getElementById('out');b.disabled=true;
+ for(const file of document.getElementById('cv').files){
+  var li=document.createElement('li');li.textContent=file.name+': uploading...';out.appendChild(li);
+  try{var d=new FormData();d.append('cv',file);var r=await fetch(location.href,{method:'POST',body:d}),j=await r.json();
+   li.textContent=file.name+': '+(j.ok?'saved'+(j.name?' for '+j.name:'')+'. '+(j.message||''):(j.error||'not saved'));}
+  catch(x){li.textContent=file.name+': not saved, please try again.';}}
+ b.disabled=false;this.reset();};
+</script></body></html>"""
+
+
+@bp.route(PREFIX + "/cv/<token>", methods=["GET", "POST"])
+def connector_cv(token):
+    t = mcp_server._verify("cv", token)
+    u = _user_row(uid=int(t["u"])) if t and t.get("u") else None
+    if not u or u["status"] != "approved" or int(u["sv"]) != int(t.get("v") or 0) or not mcp_server.ALLOW_WRITES:
+        msg = "This upload link has expired. Ask Claude for a new one."
+        if request.method == "GET":
+            return Response(msg, status=403, mimetype="text/plain")
+        return jsonify({"ok": False, "error": msg}), 403
+    cid, name = int(t.get("c") or 0), str(t.get("n") or "")
+    if request.method == "GET":
+        title = f"Upload the CV of {name or 'this candidate'}" if cid else "Upload CVs to the ATS"
+        page = _CV_PAGE.replace("__MULTI__", "" if cid else "multiple").replace("__TITLE__", str(escape(title)))
+        return Response(page, mimetype="text/html", headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"})
+
+    from modules.shared import _core
+    files = request.files.getlist("cv")
+    if len(files) != 1 or not files[0].filename:
+        return jsonify({"ok": False, "error": "Send one file per request, in the form field 'cv'."}), 400
+    filename = os.path.basename(files[0].filename.replace("\\", "/"))
+    data = files[0].read(CV_MAX_BYTES + 1)
+    if len(data) > CV_MAX_BYTES:
+        return jsonify({"ok": False, "error": "The file is larger than 10 MB."}), 400
+    if not _core().cv_bytes_ok(data, os.path.splitext(filename)[1]):
+        return jsonify({"ok": False, "error": "This is not a real PDF or Word file."}), 400
+    ats = UserATS(current_app._get_current_object(), int(u["id"]), int(u["sv"]))
+    if cid:
+        status, out = ats.send_file(f"/api/candidates/{cid}/cv", data, filename)
+        if out.get("ok"):
+            out = {"ok": True, "candidate_id": cid, "name": name, "file": filename}
+    else:
+        status, out = ats.send_file("/api/talent/upload-cv", data, filename, {"mandate_id": str(int(t.get("m") or 0))})
+    if not out.get("ok"):
+        out = dict(out, ok=False, error=out.get("error") or f"The ATS refused the file ({status}).")
+    return jsonify(out), status
 
 
 def register(app):

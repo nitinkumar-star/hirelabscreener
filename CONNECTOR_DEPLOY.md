@@ -43,3 +43,17 @@ carry their name. A new password or a closed account ends the connection at once
 - The connector secret still works, under "Use the connector secret instead". It gives the
   service account's full access, so do not hand it to sourcers.
 - This works only on the ATS address above, not on the older separate `hirelab-mcp` service.
+
+## CV files (1.23.0)
+
+Claude could add a candidate but not the CV file, because a tool call carries only text. The new
+`cv_upload_link` tool gives a private link that works for 30 minutes:
+
+- Claude sends the file there itself when it has the file (its network settings must allow the ATS
+  address), or you open the link and choose the file.
+- With a candidate id the CV goes on that profile; an older CV is kept. Without one, each CV makes a
+  new candidate on the chosen job or in the Central Database.
+- The link works as the person who asked for it, with that person's access only. It needs
+  `MCP_ALLOW_WRITES=true`. No new setting and no database change.
+- Only on `https://<ats-host>/connector/mcp`, not on the old `hirelab-mcp` service.
+- Start a new chat after the deploy so Claude sees the tool.

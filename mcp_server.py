@@ -96,7 +96,7 @@ def _redirect_ok(uri):
     return bool(uri) and uri.split("?", 1)[0].rstrip("/") in REDIRECT_ALLOWLIST
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "hirelab-screener", "version": "1.22.2"}
+SERVER_INFO = {"name": "hirelab-screener", "version": "1.23.0"}
 
 
 class ATSHTTPError(Exception):
@@ -336,6 +336,15 @@ def tool_add_candidate(mandate_id: int, name: str, company: str = "", designatio
         "email": email, "key_skills": key_skills,
     }]}
     return ats.post(f"/api/mandates/{int(mandate_id)}/candidates/bulk", payload)
+
+
+def tool_cv_upload_link(candidate_id: int = 0, mandate_id: int = 0):
+    """A file cannot travel inside a tool call, so the ATS hands out a short-lived
+    private link and the file is sent there (curl from Claude, or the user's browser)."""
+    make = getattr(ats, "cv_link", None)
+    if make is None:                    # the old separate service has no page to receive the file
+        return {"error": "CV upload works only on the connector the ATS serves itself: https://<ats-host>/connector/mcp"}
+    return make(int(candidate_id or 0), int(mandate_id or 0))
 
 
 def _exp_range_text(mn, mx):
@@ -1074,6 +1083,7 @@ TOOLS = [
         "description": ("Add a NEW candidate to a mandate's pipeline. Use after confirming the mandate id "
                         "with list_mandates. Always pass phone and email when known: someone already on this position is not added "
                         "again and comes back under `skipped`; `already_known` means they are also on another position. "
+                        "This saves details only: if there is a CV file, call cv_upload_link with the new id next. "
                         "Source: POST /api/mandates/<mandate_id>/candidates/bulk."),
         "handler": tool_add_candidate, "write": True,
         "annotations": {"title": "Add candidate", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
@@ -1089,6 +1099,25 @@ TOOLS = [
                 "email": {"type": "string"}, "key_skills": {"type": "string"},
             },
             "required": ["mandate_id", "name"],
+        },
+    },
+    {
+        "name": "cv_upload_link",
+        "description": ("Upload a CV FILE (PDF, DOC, DOCX, up to 10 MB) to the ATS. Returns a private link that works for 30 minutes. "
+                        "With candidate_id the file is attached to that candidate (use the id add_candidate returned, or search first); an older CV is kept. "
+                        "Without candidate_id each file sent makes a new candidate read from the CV, on mandate_id or, without it, in the Central Database. "
+                        "Then send the file yourself, one per request, when you have it in your sandbox: curl -F 'cv=@/path/file.pdf' '<upload_url>'. "
+                        "The CV is saved only when the reply says ok:true; check that the name in it is the right person. "
+                        "If you do not have the file or the upload is blocked, give the user the link: they open it and pick the file. "
+                        "Never paste file contents into a tool call, and share the link only with the user."),
+        "handler": tool_cv_upload_link, "write": True,
+        "annotations": {"title": "Upload a CV file", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "candidate_id": {"type": "integer", "description": "Attach the CV to this candidate."},
+                "mandate_id": {"type": "integer", "description": "Only without candidate_id: the job new candidates are added to."},
+            },
         },
     },
     {
@@ -1861,7 +1890,7 @@ def _handle_rpc(msg):
             "capabilities": {"tools": {}},
             "serverInfo": SERVER_INFO,
             "instructions": ("HireLab Screener ATS (a recruitment agency's system). For candidates, jobs and pipelines use "
-                             "the specific tools (create_mandate opens a new job); get_candidate_cv reads a candidate's CV for analysis. For ANYTHING else (invoices, GST, expenses, profit, clients, BD, e-mails, "
+                             "the specific tools (create_mandate opens a new job); get_candidate_cv reads a candidate's CV for analysis; cv_upload_link uploads a CV file. For ANYTHING else (invoices, GST, expenses, profit, clients, BD, e-mails, "
                              "tasks, interviews, team chat, talent pool, reports, recruiters' activity ...) call ats_catalog "
                              "with a keyword to find the route, then ats_read to get the data." + _memory_instructions()),
         })
