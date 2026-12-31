@@ -107,14 +107,16 @@ ARTICLES = [
         'when': 'Once when you start, and whenever you change your mailbox, templates or team.',
         'steps': [
             '**My Account:** your name, designation, phone and e-mail (used in signatures and AI e-mails).',
+            '**Features:** install or uninstall parts of the ATS for yourself; only your own menu changes and no data is deleted. '
+            'Admins can also turn a feature off for everyone.',
             '**My Email:** recruiters can send from their own Gmail (Gmail address + App Password).',
             '**My Templates:** your own e-mail and WhatsApp templates; your copy of a company template wins for you.',
             '**Workspace / Communication / Automation / Public / Admin:** company-wide settings, admins only.',
             'Use the search box at the top of Settings to find any setting by name.',
         ],
-        'tips': ['Recruiters see My Account and My Templates; the other tabs are for admins.'],
+        'tips': ['Recruiters see My Account, Features and My Templates; the other tabs are for admins.'],
         'related': ['profile-groups', 'insight-settings', 'ai-costs', 'users', 'email-box'],
-        'keywords': ['settings', 'gear', 'signature', 'app password', 'templates', 'setting kahan'],
+        'keywords': ['settings', 'gear', 'signature', 'app password', 'templates', 'setting kahan', 'features', 'install', 'uninstall', 'hide menu'],
     },
     {
         'key': 'academy-help', 'title': 'Using the Academy', 'section': 'start', 'roles': ALL,

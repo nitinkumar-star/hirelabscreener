@@ -21,6 +21,7 @@
 <script src="/skill-engine.js"></script>
 <script src="/memory-ui.js"></script>
 <script src="/call-desk.js"></script>
+<script src="/features-ui.js"></script>
 <script src="/screen-page.js" defer></script>
 <script src="/ra-ui.js" defer></script>
 <script src="/ra-rules-ui.js" defer></script>
@@ -9129,6 +9130,7 @@ function buildWAMsg(c,type){
 // would make hidden fields read as empty and silently wipe those settings.
 var SETTINGS_TABS = [
   {id:'account',    ic:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"/></svg>', label:'My Account',    sub:'Your profile &amp; plan'},
+  {id:'features',   ic:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM16.5 13.5v7M13 17h7"/></svg>', label:'Features', sub:'Install &amp; uninstall'},
   {id:'mytpl',      ic:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM9 11h7M9 15h7M9 7h3"/></svg>', label:'My Templates',  sub:'Email &amp; WhatsApp', recruiterOnly:true},
   {id:'workspace',  ic:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 9h1M14 9h1M9 13h1M14 13h1"/></svg>', label:'Workspace',     sub:'Company-wide setup'},
   {id:'comm',       ic:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3zM3 7l9 6 9-6"/></svg>',   label:'Communication', sub:'Email, WhatsApp, templates'},
@@ -9171,7 +9173,7 @@ function renderSettings(){
 
   var _rsOnly = _isRecruiterScoped();          // recruiters: company settings are the admin's
   if (_rsOnly) _setTab = 'account';
-  var rail = SETTINGS_TABS.filter(function(t){ return (!t.adminOnly || admin) && (!t.recruiterOnly || _rsOnly) && (!_rsOnly || t.id === 'account' || t.id === 'mytpl'); }).map(function(t){
+  var rail = SETTINGS_TABS.filter(function(t){ return (!t.adminOnly || admin) && (!t.recruiterOnly || _rsOnly) && (!_rsOnly || t.id === 'account' || t.id === 'features' || t.id === 'mytpl'); }).map(function(t){
     return '<button class="set-tab" id="settab-' + t.id + '" onclick="setTab(\'' + t.id + '\')">'
       + '<span class="st-ic">' + t.ic + '</span>'
       + '<span style="min-width:0"><span class="st-l" style="display:block">' + t.label + '</span>'
@@ -9212,6 +9214,10 @@ function renderSettings(){
       + _sec('sec-gmeet', 'account', 'Google Meet for Video bookings', 'google meet link invite video booking appointment scheduler calendar',
           '<div id="my-gcal-card">' + gcalCardHTML() + '</div>')
       + _setSaveBar('account')
+    + '</div>'
+    + '<div class="set-pane" id="setpane-features" style="display:none">'
+      + _setHead('Features', 'Install what you use and uninstall the rest. Install and Uninstall change only your own menu, and no data is ever deleted.' + (admin ? ' &ldquo;Turn off for everyone&rdquo; is for your whole company.' : ''))
+      + _sec('sec-features', 'features', 'Features', 'features install uninstall menu hide show add remove modules sidebar', '<div id="ft-box"></div>')
     + '</div>'
     + (_rsOnly ? myTemplatesPaneHTML(s) : '')
 
@@ -9321,7 +9327,7 @@ function renderSettings(){
 
   if(_rsOnly){
     Array.prototype.forEach.call(body.querySelectorAll('.set-pane'), function(p){
-      if(p.id !== 'setpane-account' && p.id !== 'setpane-mytpl') p.parentNode.removeChild(p);
+      if(p.id !== 'setpane-account' && p.id !== 'setpane-features' && p.id !== 'setpane-mytpl') p.parentNode.removeChild(p);
     });
   }
   var wrap = body.querySelector('.set-wrap');
@@ -9369,6 +9375,7 @@ function _flushFirstPaint(){
 function setTab(id){
   if(!document.getElementById('setpane-' + id)) id = 'account';
   _setTab = id;
+  if(id === 'features' && window.HLFeatures) HLFeatures.load();
   SETTINGS_TABS.forEach(function(t){
     var p = document.getElementById('setpane-' + t.id);
     if(p) p.style.display = (t.id === id) ? 'block' : 'none';
@@ -12351,6 +12358,7 @@ function applyWorkspace(){
     if(el) el.style.display = (hidden.indexOf(m)>=0) ? 'none' : '';
   });
   applyRecruiterScope();
+  if(window.HLFeatures) HLFeatures.apply();
   var relabel = [
     ['sb-jobs',     T('mandate_plural','Mandates')],
     ['sb-crm',      T('crm','Clients (CRM)')]
@@ -21061,6 +21069,7 @@ function _orgmapGate(){
 body.rs-scoped .rs-hide{display:none!important}
 body.rs-scoped #sidebar #sb-crm, body.rs-scoped #sidebar #sb-bd, body.rs-scoped #sidebar #sb-invoicing,
 body.rs-scoped #sidebar #sb-radesk, body.rs-scoped #sidebar #sb-ma, body.rs-scoped #sidebar #sb-nmap, body.rs-scoped #sidebar #sb-command, body.rs-scoped #sidebar #sb-analytics,
+body.rs-scoped #sidebar #sb-reengage, body.rs-scoped #sidebar #sb-talentpool, body.rs-scoped #sidebar #sb-newsletter, body.rs-scoped #sidebar #sb-hotlist, body.rs-scoped #sidebar #sb-teamactivity,
 body.rs-scoped #sidebar #sb-orgmap, body.rs-scoped #sidebar #sb-freelancers, body.rs-scoped #sidebar #sb-admin,
 body.rs-scoped #ai-tab-stats, body.rs-scoped #ai-tab-companies, body.rs-scoped #ai-tab-movement,
 .cdb-subtab.rs-hidden{display:none!important}

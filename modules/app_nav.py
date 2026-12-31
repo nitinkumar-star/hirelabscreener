@@ -188,13 +188,15 @@ _JS = r"""(function(){
     var user = st && st.user, role = user ? user.role : '', viewingAs = !!(st && st.viewing_as);
     var fl = role === 'freelancer_sourcer';
     var scoped = !!user && !(role === 'admin' || user.is_company_admin) && !fl && !viewingAs;
+    var off = (ws && ws.hidden_features) || [];     // uninstalled in Settings -> Features
+    if (off.indexOf('sb-teamchat') >= 0) document.head.appendChild(el('style', {}, '#hl-chat-dock{display:none !important}'));
     var hidden = (ws && ws.hidden_modules) || [], vocab = (ws && ws.vocab) || {};
     var T = function(k, d){ return vocab[k] || d; };
     var path = location.pathname.replace(/\/$/, '') || '/';
     var items = fl ? freelancerItems() : MENU.items.filter(function(it){
       if (scoped && (it.rs_hide || RS_IDS.indexOf(it.id) >= 0)) return false;
       if (it.id === 'sb-admin' && !(role === 'admin' && !viewingAs)) return false;
-      if (hidden.indexOf(it.id.slice(3)) >= 0) return false;
+      if (hidden.indexOf(it.id.slice(3)) >= 0 || off.indexOf(it.id) >= 0) return false;
       return true;
     });
     function row(it){

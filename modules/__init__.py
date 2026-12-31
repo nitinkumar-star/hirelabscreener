@@ -92,6 +92,7 @@ _MODULE_NAMES = [
     'newsletter',      # Market Pulse newsletter to Talent Pool segments (/newsletter)
     'hotlist',         # Hot List: engagement score + who to call today (/hotlist, callers: /my-calls)
     'backup_download', # Full database + CV backup download for the platform admin (/backup)
+    'features',        # Settings -> Features: install / uninstall per user, on / off per company
     'app_nav',         # the app menu (☰ Menu) on every separate page
     'job_pulse',       # Jobs page: status line, whose move, next event, ₹ value, focus, SPOC view, chase, digest
     'finance',         # Invoicing → Profit & Cash: real P&L, GST/TDS, cash forecast, collections, freelancer commission (/finance)
