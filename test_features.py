@@ -122,3 +122,26 @@ def test_a_user_sees_only_their_own_data(srv):
         assert c.get('/api/memory/context?candidate_id=%d' % ids[other][1]).status_code == 404
     seen = ''.join(cl(server, ADMIN).get(u).get_data(as_text=True) for u in urls)
     assert 'RiyaPerson' in seen and 'RajPerson' in seen               # the probe itself can see: admins do
+
+
+def test_hide_moves_my_item_into_more(srv):
+    server, _ = srv
+    riya, raj = cl(server, RIYA), cl(server, RAJ)
+    hide = lambda c, item, on=True: c.post('/api/features/menu', json={'item': item, 'hidden': on, 'user_id': RAJ})
+    assert hide(riya, 'sb-email').get_json()['more_items'] == ['sb-email']
+    assert hide(riya, 'sb-jobs').get_json()['more_items'] == ['sb-email', 'sb-jobs']
+    w = riya.get('/api/workspace').get_json()
+    assert w['more_items'] == ['sb-email', 'sb-jobs'] and w['hidden_features'] == []      # hidden is not uninstalled
+    assert raj.get('/api/workspace').get_json()['more_items'] == []
+    for bad in ('sb-home', 'sb-gear', 'sb-admin', 'sb-invoicing', 'email', ''):           # always in sight, not theirs, or no item
+        assert hide(riya, bad).status_code == 404
+    assert riya.post('/api/features/menu', json={'item': 'sb-email'}).status_code == 400
+    assert hide(riya, 'sb-email', False).get_json()['more_items'] == ['sb-jobs']
+    hide(riya, 'sb-jobs', False)
+
+
+def test_the_menu_script_knows_every_feature():
+    with open(os.path.join(ROOT, 'features-ui.js'), encoding='utf-8') as f:
+        listed = set(re.search(r"KEYS = \{\};\s*'([a-z ]+)'", f.read()).group(1).split())
+    from modules.features import KEYS
+    assert listed == KEYS
