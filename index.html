@@ -493,14 +493,13 @@ button,input,textarea,select{font-family:inherit}
 .cdb-subtab{padding:9px 16px;font-size:12px;border:none;background:transparent;cursor:pointer;border-bottom:2px solid transparent;color:#888;font-weight:500}
 .cdb-subtab:hover{color:#534AB7}
 .cdb-subtab.active{border-bottom-color:#534AB7;color:#534AB7;font-weight:600}
-/* BD Command Center → sub-tab of Clients (CRM); Freelancers → sub-tab of Admin Panel. Home → logo click. My Mandates → Jobs tab. Force-hidden from the main sidebar. Uses #sidebar #id to beat #sidebar .sb-gear{display:flex!important}. */
+/* BD Command Center → sub-tab of Clients (CRM); Freelancers → sub-tab of Admin Panel. Home → logo click. My Mandates list removed (Dec 2026): use the Jobs page. Force-hidden from the main sidebar. Uses #sidebar #id to beat #sidebar .sb-gear{display:flex!important}. */
 #sidebar #sb-bd,#sidebar #sb-freelancers{display:none !important}
 /* A menu item the code hides (el.style.display='none': Admin Panel for non-admins, Org Map
    without the add-on …) must really disappear — '#sidebar .sb-gear{display:flex!important}'
    used to override it, so hidden items stayed in the menu. */
 #sidebar .sb-gear[style*="display: none"],#sidebar .sb-gear[style*="display:none"]{display:none !important}
 /* Home is visible again (Oct 2026): it now holds the merged Analytics insights. */
-#sidebar .sb-mand-head,#sidebar #sb-mandates{display:none !important}
 /* Two-line sidebar nav items (title + subtitle), matching the requested design */
 #sidebar .sb-gear{align-items:flex-start !important}
 .sb-nav-ic{width:18px !important;height:18px !important;flex-shrink:0;margin-top:1px;color:#3a3a3a}
@@ -707,9 +706,6 @@ body{font-size:14px !important; line-height:1.5}
 .sb-nav-count{margin-left:auto;font-family:'IBM Plex Mono',monospace;font-size:10.5px;color:#A29E94}
 .sb-user{border-top:1px solid var(--line);padding:10px 14px;display:flex;align-items:center;gap:10px}
 .sb-user-av{width:30px;height:30px;border-radius:50%;background:#EAE6DE;color:#6B675E;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex-shrink:0}
-.sb-mand-head{display:flex;align-items:center;justify-content:space-between;padding:16px 16px 5px}
-.sb-mand-head .t{font-size:10.5px;font-weight:600;letter-spacing:.9px;color:#B4B0A6}
-.sb-mand-head .a{border:none;background:#F4F2EC;color:#15966A;width:20px;height:20px;border-radius:6px;font-size:14px;line-height:1;cursor:pointer}
 #sidebar.collapsed .sb-gear span:not(.sb-nav-ic),#sidebar.collapsed .sb-nav-badge,#sidebar.collapsed .sb-nav-count{display:none}
 
 /* Top bar — taller, bigger title */
@@ -940,8 +936,6 @@ body{font-size:14px !important; line-height:1.5}
     <a href="#central" class="sb-gear" id="sb-central" onclick="return navClick(event,openCentralDB)"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Talent</span><span class="sb-nav-sub">Search all candidates &middot; add new</span></span></a><a href="#screen" class="sb-gear" id="sb-screen" onclick="return navClick(event,function(){ if(window.openScreenPage) openScreenPage(); })"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6"/><path d="M16 15l2 2 3-4"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Screen Naukri Page</span><span class="sb-nav-sub">Paste a search page &middot; AI verdicts</span></span></a><a href="#ra" class="sb-gear rs-hide" id="sb-radesk" onclick="return navClick(event,function(){ if(window.RADesk) RADesk.open(); })"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4M8 11l2 2 4-4"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">RA Desk</span><span class="sb-nav-sub">Research &middot; strings &middot; approvals</span></span></a><a href="#ma" class="sb-gear rs-hide" id="sb-ma" onclick="return navClick(event,function(){ if(window.MADesk) MADesk.open(); })"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4h6v3H9z"/><path d="M7 5H5v16h14V5h-2M9 13l2 2 4-4"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">MA Desk</span><span class="sb-nav-sub">Daily points &middot; yes, no, later</span></span></a><a href="#ma" class="sb-gear" id="sb-joining" style="display:none" onclick="return navClick(event,function(){ if(window.MADesk) MADesk.open(); })"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/><path d="M9 15l2 2 4-4"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Joining calls</span><span class="sb-nav-sub">People who accepted an offer</span></span></a><a href="#reasons" class="sb-gear" id="sb-reasons" onclick="return navClick(event,function(){ if(window.MissingReasons) MissingReasons.open(); })"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v11H9l-5 4z"/><path d="M12 8v3M12 13.5v.1"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Missing reasons</span><span class="sb-nav-sub">Why people were rejected or said no</span></span></a><a href="#naukri-map" class="sb-gear rs-hide" id="sb-nmap" onclick="return navClick(event,function(){ if(window.NaukriMap) NaukriMap.open(); })"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Naukri Talent Map</span><span class="sb-nav-sub">People seen in screenings</span></span></a><a href="/schedule" class="sb-gear" id="sb-schedule"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Scheduler</span><span class="sb-nav-sub">Availability &middot; bookings</span></span></a><a href="/reengage" class="sb-gear rs-hide" id="sb-reengage"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/><path d="M17 3v4M15 5h4"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Re-engage</span><span class="sb-nav-sub">6-monthly profile-update e-mails</span></span></a><a href="/talent-pool" class="sb-gear rs-hide" id="sb-talentpool"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="3"/><circle cx="16" cy="8" r="3"/><circle cx="12" cy="15" r="3"/><path d="M3 21c.6-2.5 2.6-4 5-4M21 21c-.6-2.5-2.6-4-5-4"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Talent Pool</span><span class="sb-nav-sub">Segments &middot; CV freshness</span></span></a><a href="/talent-map" class="sb-gear" id="sb-talentmap"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21h18M6 21V10M10 21V4M14 21v-8M18 21V7"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Company Talent Map</span><span class="sb-nav-sub">Who we know at a company &middot; client view</span></span></a><a href="/market-intel" class="sb-gear" id="sb-marketintel" style="display:none"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-7"/><path d="M16 7h4v4"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Market Intel</span><span class="sb-nav-sub">Salary benchmark &middot; Talent Pulse</span></span></a><a href="/newsletter" class="sb-gear rs-hide" id="sb-newsletter"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Market Pulse</span><span class="sb-nav-sub">Monthly newsletter to segments</span></span></a><a href="/hotlist" class="sb-gear rs-hide" id="sb-hotlist"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.2 1-3.6 2-4.6.3 1.6 1 2.6 2 3.1C11 8.5 11 6 12 3z"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Hot List</span><span class="sb-nav-sub">Engagement score &middot; who to call today</span></span></a><a href="/team-activity" class="sb-gear rs-hide" id="sb-teamactivity"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3"/><path d="M3 20c.7-3 3-5 6-5s5.3 2 6 5"/><path d="M15 13l2.5-3 2 2L22 8"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Team Activity</span><span class="sb-nav-sub">Who worked when &middot; moves &middot; insights</span></span></a><a href="/orgmap" class="sb-gear" id="sb-orgmap"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/><path d="M12 7v4M5 16v-2h14v2M12 11v3"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Org Map</span><span class="sb-nav-sub">Talent mapping &middot; reporting lines</span></span></a><a href="/learning" class="sb-gear" id="sb-learning"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 7l10-4 10 4-10 4z"/><path d="M6 9v5c0 1.7 2.7 3 6 3s6-1.3 6-3V9"/><path d="M22 7v6"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Learning</span><span class="sb-nav-sub">Electrical industry &middot; call kit</span></span></a><a href="/academy" class="sb-gear" id="sb-academy"><svg class="sb-nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/><path d="M9 7h7M9 11h5"/></svg><span class="sb-nav-txt"><span class="sb-nav-title">Academy</span><span class="sb-nav-sub">How every feature works &middot; ask</span></span></a>
   </div>
 
-  <div class="sb-mand-head"><span class="t" id="sb-mand-title">MY MANDATES</span><button class="a" onclick="openModal('modal-mandate')" title="New mandate">+</button></div>
-  <div id="sb-mandates" style="overflow-y:auto;flex:1;min-height:120px"></div>
   <div style="flex:1 1 auto"></div>
 
   <div class="sb-bottom">
@@ -3945,58 +3939,7 @@ document.addEventListener('mousedown', function(e){
 });
 
 function renderSidebar(){
-  const el=document.getElementById('sb-mandates');
   try{ w1SidebarCounts(); }catch(e){}
-  if(!el) return;
-  if(!S.mandates.length){el.innerHTML='<div class="w1-sb-empty">No '+esc(String(T('mandate_plural','mandates')).toLowerCase())+' yet</div>';return;}
-  // Wave 1 redesign: group by client (design), keep status colour, Hold /
-  // Closed badges, the status menu and collapse. Closed jobs sit in their own
-  // group at the end, collapsed by default, so nothing is lost.
-  var stColor={active:'#16a34a',hold:'#d97706',closed:'#94a3b8'};
-  var byClient={}, order=[], closed=[];
-  S.mandates.forEach(function(m){
-    var st=(m.status||'active').toLowerCase();
-    if(st==='closed'){ closed.push(m); return; }
-    var k=(m.client||'').trim()||'—';
-    if(!byClient[k]){ byClient[k]=[]; order.push(k); }
-    byClient[k].push(m);
-  });
-  order.sort(function(a,b){ return byClient[b].length-byClient[a].length || a.localeCompare(b); });
-  S._mandColl=S._mandColl||{};
-  var activeClient=S.activeMandate?((S.activeMandate.client||'').trim()||'—'):null;
-  var item=function(m){
-    const isA=S.activeMandate&&S.activeMandate.id===m.id;
-    var _ms=(m.status||'active');
-    var _mb=_ms==='hold'?'<span class="sb-jbadge" style="background:#FEF3C7;color:#92400E">Hold</span>'
-           :_ms==='closed'?'<span class="sb-jbadge" style="background:#F1F5F9;color:#475569">Closed</span>':'';
-    return '<div class="sb-item w1-mi'+(isA?' active':'')+'" onclick="selectMandate('+m.id+')" title="'+esc(m.role)+' · '+esc(m.client||'')+(m.location?' · '+esc(m.location):'')+'">'
-      +'<div class="sb-dot" style="background:'+(stColor[_ms]||stColor.active)+'"></div>'
-      +'<div style="flex:1;min-width:0"><div class="sb-name">'+esc(m.role)+_mb+'</div>'
-      +'<div class="sb-sub">'+esc(m.client)+' &middot; '+esc(m.location||'')+'</div></div>'
-      +'<button class="sb-status-btn" onclick="event.stopPropagation();openStatusModal('+m.id+')" title="Change status" aria-label="Change status">&ctdot;</button>'
-      +'</div>';
-  };
-  var group=function(key,label,list,defCollapsed){
-    var collapsed=(S._mandColl[key]===undefined)?defCollapsed:S._mandColl[key]===true;
-    return '<div class="sb-grp-head w1-grp'+(collapsed?' collapsed':'')+'" data-k="'+esc(key)+'" onclick="toggleMandGroup(this.getAttribute(\'data-k\'),this)">'
-      +'<span class="sb-grp-arrow">&#9656;</span>'
-      +'<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(label)+'</span>'
-      +'<span class="sb-grp-count">'+list.length+'</span></div>'
-      +'<div class="sb-grp-body'+(collapsed?' collapsed':'')+'">'+list.map(item).join('')+'</div>';
-  };
-  var html='';
-  order.forEach(function(k,i){
-    var list=byClient[k].slice().sort(function(a,b){ return (a.status==='hold')-(b.status==='hold'); });
-    html+=group('c:'+k,k,list, !(k===activeClient || (!activeClient && i===0)));
-  });
-  if(closed.length) html+=group('closed','Closed',closed,!(S.activeMandate&&S.activeMandate.status==='closed'));
-  el.innerHTML=html;
-}
-function toggleMandGroup(key, headEl){
-  S._mandColl=S._mandColl||{};
-  var nowCollapsed=headEl?headEl.classList.contains('collapsed'):!!S._mandColl[key];
-  S._mandColl[key]=!nowCollapsed;
-  renderSidebar();
 }
 // Open-jobs count beside "Jobs" in the sidebar (design: Jobs · 21).
 function w1SidebarCounts(){
@@ -12409,7 +12352,6 @@ function applyWorkspace(){
   });
   applyRecruiterScope();
   var relabel = [
-    ['sb-mandates', T('mandate_plural','Mandates')],
     ['sb-jobs',     T('mandate_plural','Mandates')],
     ['sb-crm',      T('crm','Clients (CRM)')]
   ];
@@ -12430,8 +12372,6 @@ function applyWorkspace(){
     el.setAttribute('placeholder', T(el.getAttribute('data-vocab-ph'), el.getAttribute('placeholder')||''));
   });
 
-  var mt=document.getElementById('sb-mand-title');
-  if(mt) mt.textContent='MY '+String(T('mandate_plural','Mandates')).toUpperCase();
   document.body.setAttribute('data-ws-mode', wsMode());
 }
 
@@ -26127,29 +26067,12 @@ input:focus,textarea:focus,select:focus{border-color:#0f766e !important}
   #sidebar .sb-gear.active .sb-nav-title,#sidebar .sb-gear.active .sb-nav-ic{color:#0f766e !important}
   #sidebar .sb-gear.active .sb-nav-title{font-weight:600 !important}
   #sidebar .sb-nav-badge,#sidebar .sb-nav-count{margin-left:auto;font-family:inherit !important;font-size:11px !important;font-weight:600;padding:1px 7px;border-radius:9px;background:#eef0f3 !important;color:#334155 !important}
-  /* My mandates — back in the sidebar, grouped by client */
-  #app #sidebar .sb-mand-head{display:flex !important;padding:14px 4px 6px !important}
-  #app #sidebar #sb-mandates{display:block !important;min-height:80px !important;flex:1 1 0 !important}
-  #sidebar > div[style="flex:1 1 auto"]{flex:0 0 0 !important}
   /* Menu grew to ~19 items (Dec 2026): on a laptop screen it pushed Admin Panel and
      Settings off the bottom (the sidebar does not scroll). The menu scrolls on its
      own now; logo, search, Admin / Settings and the user row always stay visible. */
   #sidebar .sb-nav-list{flex:0 1 auto !important;min-height:96px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
-  #sidebar > .sb-logo,#sidebar > .w1-sb-search,#sidebar > .sb-mand-head,#sidebar > .sb-bottom,#sidebar > .sb-user{flex-shrink:0 !important}
+  #sidebar > .sb-logo,#sidebar > .w1-sb-search,#sidebar > .sb-bottom,#sidebar > .sb-user{flex-shrink:0 !important}
   #sb-user-role{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  #sidebar .sb-mand-head .t{font-size:11px !important;font-weight:700;color:var(--muted) !important;letter-spacing:.06em}
-  #sidebar .sb-mand-head .a{width:26px !important;height:26px !important;border:1px solid var(--line) !important;border-radius:7px !important;background:#fff !important;color:#0f766e !important;font-size:16px !important}
-  #sidebar .w1-grp{padding:6px 8px !important;font-size:12px !important;font-weight:600 !important;color:#334155 !important;text-transform:none !important;letter-spacing:0 !important;border-radius:7px}
-  #sidebar .w1-grp:hover{background:#f1f5f9 !important}
-  #sidebar .w1-grp .sb-grp-arrow{color:#64748b !important}
-  #sidebar .w1-grp .sb-grp-count{background:none !important;color:var(--muted) !important;font-weight:500;font-size:12px !important;padding:0 !important}
-  #sidebar .sb-item.w1-mi{padding:6px 8px 6px 22px !important;margin:0 !important;border-radius:7px !important;gap:8px !important}
-  #sidebar .sb-item.w1-mi .sb-sub{display:none}
-  #sidebar .sb-item.w1-mi .sb-name{font-size:13px !important;font-weight:500 !important;color:var(--ink) !important}
-  #sidebar .sb-item.w1-mi:hover{background:#f1f5f9 !important}
-  #sidebar .sb-item.w1-mi.active{background:#f0fdfa !important;box-shadow:none !important}
-  #sidebar .sb-item.w1-mi .sb-status-btn{background:transparent !important;color:var(--muted) !important}
-  .w1-sb-empty{padding:8px 10px;font-size:12px;color:var(--muted)}
   /* footer */
   #sidebar .sb-bottom{border-top:0 !important;padding:10px 0 0 !important;display:flex;flex-direction:column;gap:1px}
   #sidebar .sb-bottom .sb-gear > span:not(.sb-nav-ic){font-size:13.5px;font-weight:500}
