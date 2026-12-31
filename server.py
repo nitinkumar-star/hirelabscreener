@@ -2304,7 +2304,8 @@ def stage_label(stage, mode=None):
 def get_workspace():
     """Mode, labels and hidden modules for the current tenant — read at boot."""
     mode, vocab = workspace_vocab()
-    return jsonify({'ok': True, 'mode': mode, 'vocab': vocab,
+    from modules.features import menu_state
+    return jsonify({**menu_state(), 'ok': True, 'mode': mode, 'vocab': vocab,
                     'hidden_modules': AGENCY_ONLY_MODULES if mode == 'corporate' else [],
                     'can_approve': bool(is_company_admin()),
                     'company_id': effective_company_id(),
