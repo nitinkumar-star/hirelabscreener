@@ -108,7 +108,7 @@ ARTICLES = [
         'steps': [
             '**My Account:** your name, designation, phone and e-mail (used in signatures and AI e-mails).',
             '**Features:** install or uninstall parts of the ATS for yourself; only your own menu changes and no data is deleted. '
-            'Admins can also turn a feature off for everyone.',
+            'Admins can also turn a feature off for everyone. To only tidy the menu, press **Edit menu** below it: a hidden item moves into **More** and still works there.',
             '**My Email:** recruiters can send from their own Gmail (Gmail address + App Password).',
             '**My Templates:** your own e-mail and WhatsApp templates; your copy of a company template wins for you.',
             '**Workspace / Communication / Automation / Public / Admin:** company-wide settings, admins only.',

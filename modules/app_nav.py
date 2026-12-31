@@ -156,6 +156,7 @@ _JS = r"""(function(){
     + '#hln-sb a.it svg{width:17px;height:17px;flex-shrink:0;color:#475569}'
     + '#hln-sb .n{margin-left:auto;font-size:11px;font-weight:600;padding:1px 7px;border-radius:9px;background:#EEF0F3;color:#334155}'
     + '#hln-sb .ad{margin-left:auto;font-size:9.5px;font-weight:700;background:#F8EFDD;color:#9A6512;border-radius:6px;padding:2px 6px}'
+    + '#hln-sb .mo summary{cursor:pointer;padding:8px 10px;border-radius:8px;font-size:13px;font-weight:500;color:#475569}#hln-sb .mo summary:hover{background:#F4F2EC}'
     + '#hln-sb .bt{padding:8px 0 4px;border-top:1px solid #EEF0F3}'
     + '#hln-sb .us{display:flex;align-items:center;gap:10px;padding:10px 4px 12px;border-top:1px solid #EEF0F3}'
     + '#hln-sb .av{width:32px;height:32px;border-radius:50%;background:#C2410C;color:#fff;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0}'
@@ -206,7 +207,11 @@ _JS = r"""(function(){
         + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + it.svg + '</svg>'
         + '<span>' + esc(title) + '</span>' + (it.id === 'sb-admin' ? '<span class="ad">ADMIN</span>' : '<span class="n" style="display:none"></span>') + '</a>';
     }
-    var top = items.filter(function(x){ return !x.bottom; }).map(row).join('');
+    var more = (ws && ws.more_items) || [];         // hidden with "Edit menu" in the app: inside More here too
+    var rest = fl ? [] : items.filter(function(x){ return !x.bottom && more.indexOf(x.id) >= 0; });
+    var top = items.filter(function(x){ return !x.bottom && rest.indexOf(x) < 0; }).map(row).join('');
+    if (rest.length) { var inner = rest.map(row).join('');
+      top += '<details class="mo"' + (inner.indexOf('aria-current') >= 0 ? ' open' : '') + '><summary>More (' + rest.length + ')</summary>' + inner + '</details>'; }
     var bot = items.filter(function(x){ return x.bottom; }).map(row).join('');
     var name = user ? (user.display_name || user.username || '') : '';
     var ini = name.split(/\s+/).filter(Boolean).slice(0, 2).map(function(w){ return w.charAt(0).toUpperCase(); }).join('') || 'H';

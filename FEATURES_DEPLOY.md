@@ -12,3 +12,9 @@ New: `modules/features.py`, `features-ui.js`, table `feature_choices` (made at t
 A new menu item must be added to `FEATURES` or `CORE` in `modules/features.py`; `test_features.py` fails otherwise.
 
 Roll back: revert the pull request. The unused table does no harm.
+
+## Edit menu: hide and show
+
+- **Edit menu**, below the menu, puts an eye on each item. A hidden item moves into **More** at the end of the menu and still works there. Home, Settings and Admin Panel cannot be hidden.
+- More shows how many calls, chats and tasks wait in the items inside it.
+- It is saved per user (table `menu_more`), so the laptop and the phone show the same menu. The separate pages follow it too.
